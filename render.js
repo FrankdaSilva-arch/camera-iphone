@@ -13,26 +13,60 @@ export const STYLES = {
 };
 
 const VS = `#version 300 es
-in vec2 p; out vec2 uv; uniform bool flipY, mirror; uniform vec4 crop;
+in vec2 p; out vec2 uv, tc; uniform bool flipY, mirror; uniform vec4 crop;
 void main() {
   vec2 t = p * .5 + .5;
   if (flipY) t.y = 1. - t.y;
   if (mirror) t.x = 1. - t.x;
+  tc = t;
   uv = crop.xy + t * crop.zw;
   gl_Position = vec4(p, 0, 1);
 }`;
-const FS = `#version 300 es
+const HEAD = `#version 300 es
 precision highp float;
-in vec2 uv; out vec4 o; uniform sampler2D tex; uniform float ev, contrast, sat, temp, gamma;
-void main() {
-  vec3 c = texture(tex, uv).rgb;
+in vec2 uv, tc; out vec4 o; uniform sampler2D tex;
+`;
+const GRADE = `uniform float ev, contrast, sat, temp, gamma;
+vec4 grade(vec3 c) {
   if (ev != 0.) c = pow(pow(c, vec3(2.2)) * exp2(ev), vec3(1. / 2.2));
   c = clamp(pow(c, vec3(gamma)), 0., 1.);
   c = clamp(c * vec3(1. + temp, 1., 1. - temp), 0., 1.);
   c = contrast >= 0. ? mix(c, c * c * (3. - 2. * c), contrast) : mix(c, vec3(.5), -contrast);
   c = mix(vec3(dot(c, vec3(.2126, .7152, .0722))), c, sat);
-  o = vec4(clamp(c, 0., 1.), 1);
+  return vec4(clamp(c, 0., 1.), 1);
+}
+`;
+const FS = HEAD + GRADE + `void main() { o = grade(texture(tex, uv).rgb); }`;
+
+// Retrato 1: ajusta a máscara às bordas da imagem (peso por semelhança de cor). Sai cor + máscara.
+const FS_EDGE = HEAD + `uniform sampler2D mask; uniform vec2 px;
+void main() {
+  vec3 c = texture(tex, uv).rgb;
+  float s = 0., n = 0.;
+  for (int y = -3; y <= 3; y++) for (int x = -3; x <= 3; x++) {
+    vec2 d = vec2(x, y) * px;
+    vec3 k = texture(tex, uv + d * crop.zw).rgb - c;
+    float w = exp(-dot(k, k) * 60. - float(x * x + y * y) * .08);
+    s += texture(mask, tc + d).r * w; n += w;
+  }
+  o = vec4(c, smoothstep(.25, .75, s / n));
+}`.replace('uniform vec2 px;', 'uniform vec2 px; uniform vec4 crop;');
+// Retrato 2: desfoque em disco só com o fundo, para a pessoa não vazar em volta de si mesma.
+const FS_BLUR = HEAD + `uniform float radius, ratio;
+void main() {
+  vec3 s = texture(tex, tc).rgb * .001; float n = .001;
+  for (int i = 0; i < 72; i++) {
+    float f = float(i), r = sqrt((f + .5) / 72.) * radius, a = f * 2.399963;
+    vec4 t = texture(tex, tc + r * vec2(cos(a) / ratio, sin(a)));
+    float l = dot(t.rgb, vec3(.2126, .7152, .0722));
+    float w = (1. - t.a) * (1. + 3. * l * l * l); // luzes do fundo viram discos claros
+    s += t.rgb * w; n += w;
+  }
+  o = vec4(s / n, 1);
 }`;
+// Retrato 3: pessoa nítida sobre o fundo desfocado.
+const FS_JOIN = HEAD + GRADE + `uniform sampler2D mask, back;
+void main() { o = grade(mix(texture(back, tc).rgb, texture(tex, uv).rgb, texture(mask, tc).a)); }`;
 
 const FULL = { x: 0, y: 0, w: 1, h: 1 };
 const NEUTRAL = { ev: 0, gamma: 1, contrast: 0, sat: 1, temp: 0 };
@@ -51,22 +85,38 @@ export class Renderer {
     const gl = this.gl;
     gl.getExtension('EXT_color_buffer_float');
     gl.getExtension('EXT_color_buffer_half_float');
-    const prog = gl.createProgram();
-    for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) {
+    this.low = null; this.maskTex = null;
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    this.main = this.program(FS);
+    this.extra = null; // programas do Retrato, criados no primeiro uso
+    this.tex = this.texture();
+  }
+
+  program(fs) {
+    const gl = this.gl, prog = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, fs]]) {
       const s = gl.createShader(type);
       gl.shaderSource(s, src); gl.compileShader(s);
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
       gl.attachShader(prog, s);
     }
-    gl.linkProgram(prog); gl.useProgram(prog);
-    this.u = {};
-    for (const n of ['flipY', 'mirror', 'crop', 'ev', 'contrast', 'sat', 'temp', 'gamma']) this.u[n] = gl.getUniformLocation(prog, n);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    const loc = gl.getAttribLocation(prog, 'p');
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    this.tex = this.texture();
+    gl.bindAttribLocation(prog, 0, 'p');
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    gl.useProgram(prog);
+    const u = {};
+    for (let i = 0; i < gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS); i++) {
+      const { name } = gl.getActiveUniform(prog, i);
+      u[name] = gl.getUniformLocation(prog, name);
+    }
+    // Unidades de textura fixas: 0 = imagem, 1 = máscara, 2 = fundo
+    gl.uniform1i(u.tex, 0);
+    if (u.mask) gl.uniform1i(u.mask, 1);
+    if (u.back) gl.uniform1i(u.back, 2);
+    return { prog, u };
   }
 
   texture() {
@@ -79,13 +129,15 @@ export class Renderer {
     return t;
   }
 
-  pass(w, h, { crop = FULL, mirror = false, flipY = true, look = NEUTRAL }) {
-    const gl = this.gl, l = { ...NEUTRAL, ...look };
+  pass(w, h, { crop = FULL, mirror = false, flipY = true, look = NEUTRAL, with: p = this.main, set = {} }) {
+    const gl = this.gl, u = p.u, l = { ...NEUTRAL, ...look };
+    gl.useProgram(p.prog);
     gl.viewport(0, 0, w, h);
-    gl.uniform1i(this.u.flipY, flipY ? 1 : 0);
-    gl.uniform1i(this.u.mirror, mirror ? 1 : 0);
-    gl.uniform4f(this.u.crop, crop.x, crop.y, crop.w, crop.h);
-    for (const n of ['ev', 'contrast', 'sat', 'temp', 'gamma']) gl.uniform1f(this.u[n], l[n]);
+    gl.uniform1i(u.flipY, flipY ? 1 : 0);
+    gl.uniform1i(u.mirror, mirror ? 1 : 0);
+    gl.uniform4f(u.crop, crop.x, crop.y, crop.w, crop.h);
+    for (const n of ['ev', 'contrast', 'sat', 'temp', 'gamma']) if (u[n]) gl.uniform1f(u[n], l[n]);
+    for (const n in set) Array.isArray(set[n]) ? gl.uniform2fv(u[n], set[n]) : gl.uniform1f(u[n], set[n]);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
@@ -105,6 +157,55 @@ export class Renderer {
     this.size(w, h);
     this.upload(source);
     this.pass(w, h, opts);
+  }
+
+  bind(unit, tex) {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  target(w, h) {
+    const gl = this.gl, tex = this.texture(), fbo = gl.createFramebuffer();
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return { tex, fbo };
+  }
+
+  // Foto com fundo desfocado. mask = { data, w, h } do mesmo recorte; blur de 0 a 1.
+  drawPortrait(source, w, h, { crop, mirror, look }, mask, blur) {
+    if (this.lost) return;
+    const gl = this.gl;
+    this.extra ??= { edge: this.program(FS_EDGE), blur: this.program(FS_BLUR), join: this.program(FS_JOIN) };
+    this.size(w, h);
+    const k = Math.min(1, 1280 / Math.max(w, h)), lw = Math.round(w * k), lh = Math.round(h * k);
+    if (this.low?.w !== lw || this.low?.h !== lh) {
+      for (const t of this.low ? [this.low.a, this.low.b] : []) { gl.deleteFramebuffer(t.fbo); gl.deleteTexture(t.tex); }
+      this.low = { w: lw, h: lh, a: this.target(lw, lh), b: this.target(lw, lh) };
+    }
+    this.maskTex ??= this.texture();
+    gl.bindTexture(gl.TEXTURE_2D, this.maskTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, mask.w, mask.h, 0, gl.RED, gl.UNSIGNED_BYTE, mask.data);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    this.upload(source);
+
+    const { a, b } = this.low, step = Math.max(lw, lh) / 480;
+    this.bind(2, null);
+    this.bind(1, this.maskTex);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, a.fbo);
+    this.pass(lw, lh, { crop, flipY: false, with: this.extra.edge, set: { px: [step / lw, step / lh] } });
+    this.bind(1, null);
+    this.bind(0, a.tex);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, b.fbo);
+    this.pass(lw, lh, { flipY: false, with: this.extra.blur, set: { radius: blur * 0.06 * Math.min(1, lw / lh), ratio: lw / lh } });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.bind(0, this.tex); this.bind(1, a.tex); this.bind(2, b.tex);
+    this.pass(w, h, { crop, mirror, look, with: this.extra.join });
+    this.bind(1, null); this.bind(2, null);
   }
 
   // Média de N quadros (reduz o ruído em pouca luz). nextFrame() espera um quadro novo.

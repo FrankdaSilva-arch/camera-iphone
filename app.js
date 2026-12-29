@@ -1,5 +1,6 @@
 import { Renderer, STYLES } from './render.js';
 import * as store from './store.js';
+import { loadPortrait, portraitReady, personMask } from './portrait.js';
 import { initGallery, refreshThumb, toast } from './gallery.js';
 
 const $ = id => document.getElementById(id);
@@ -10,12 +11,12 @@ const even = n => Math.max(2, Math.round(n / 2) * 2);
 
 /* ---------- Estado ---------- */
 const saved = (() => { try { return JSON.parse(localStorage.camera || '{}'); } catch { return {}; } })();
-const S = { aspect: '4:3', res: '1080p', fps: 30, timer: 0, grid: false, style: 'padrao', ...saved,
+const S = { aspect: '4:3', res: '1080p', fps: 30, timer: 0, grid: false, style: 'padrao', blur: 0.6, ...saved,
   mode: 'foto', front: false, zoom: 1, ev: 0, flash: false };
 if (!STYLES[S.style]) S.style = 'padrao';
 function persist() {
-  const { aspect, res, fps, timer, grid, style } = S;
-  try { localStorage.camera = JSON.stringify({ aspect, res, fps, timer, grid, style }); } catch { /* sem armazenamento */ }
+  const { aspect, res, fps, timer, grid, style, blur } = S;
+  try { localStorage.camera = JSON.stringify({ aspect, res, fps, timer, grid, style, blur }); } catch { /* sem armazenamento */ }
 }
 const isMovie = () => S.mode === 'video' || S.mode === 'lapso';
 
@@ -32,7 +33,7 @@ function stopStream() {
   stream = track = null; ready = false;
 }
 function constraints(deviceId) {
-  const big = S.mode === 'foto' || S.mode === 'noite';
+  const big = !isMovie();
   const [w, h] = big ? [4032, 3024] : S.mode === 'video' && S.res === '4K' ? [3840, 2160] : [1920, 1080];
   const v = { width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: S.mode === 'video' ? S.fps : 30 } };
   if (deviceId) v.deviceId = { exact: deviceId };
@@ -154,7 +155,7 @@ function cropRect(ratio = aspectValue(), dig = digital()) {
   return { x: (vw - w) / 2 / vw, y: (vh - h) / 2 / vh, w: w / vw, h: h / vh, pw: w, ph: h };
 }
 const look = () => ({ ...STYLES[S.style], ev: S.ev });
-const processed = () => S.style !== 'padrao' || S.ev !== 0;
+const processed = () => S.mode === 'retrato' || S.style !== 'padrao' || S.ev !== 0;
 
 function layout() {
   const r = aspectValue(), W = stage.clientWidth, H = stage.clientHeight;
@@ -177,12 +178,38 @@ function eachFrame(fn) {
   const tick = () => { try { fn(); } finally { next(); } };
   next();
 }
+// Retrato: a máscara da visualização é refeita no máximo ~10 vezes por segundo.
+let mask = null, maskAt = 0, maskKey = '';
+const PERSON = 0.02; // fração mínima da imagem para considerar que há alguém
+function livePortrait(w, h, opts) {
+  const now = performance.now(), key = `${S.front}|${S.zoom}|${S.aspect}|${openToken}`;
+  if (key !== maskKey) { mask = null; maskKey = key; }
+  if (!mask || now - maskAt > 100) {
+    maskAt = now;
+    mask = personMask(video, video.videoWidth, video.videoHeight, opts.crop, mask);
+  }
+  const found = mask.cover > PERSON;
+  $('hint').textContent = found ? '' : 'Enquadre uma pessoa';
+  found ? previewR.drawPortrait(video, w, h, opts, mask, S.blur) : previewR.draw(video, w, h, opts);
+}
+async function preparePortrait() {
+  if (portraitReady()) return;
+  $('hint').textContent = 'Carregando o Retrato…';
+  try { await loadPortrait(); if (S.mode === 'retrato') $('hint').textContent = ''; }
+  catch (e) {
+    console.error(e);
+    if (S.mode === 'retrato') $('hint').textContent = 'O Retrato precisa de internet no primeiro uso. Conecte-se e escolha Retrato de novo.';
+  }
+}
+
 function onFrame() {
   if (!ready || !video.videoWidth) return;
   if (processed()) {
     previewR ??= new Renderer($('preview'));
     const k = Math.min(devicePixelRatio || 1, 2);
-    previewR.draw(video, even(frame.clientWidth * k), even(frame.clientHeight * k), { crop: cropRect(), mirror: S.front, look: look() });
+    const w = even(frame.clientWidth * k), h = even(frame.clientHeight * k), opts = { crop: cropRect(), mirror: S.front, look: look() };
+    if (S.mode === 'retrato' && portraitReady()) livePortrait(w, h, opts);
+    else previewR.draw(video, w, h, opts);
   }
   if (rec?.canvas) rec.renderer.draw(video, rec.w, rec.h, { crop: cropRect(rec.w / rec.h), look: look() });
 }
@@ -226,6 +253,14 @@ async function shoot() {
     const msg = $('count'); msg.className = 'msg'; msg.textContent = 'Não mexa o iPhone';
     try { await r.stack(video, w, h, c, { ...look(), ev: S.ev + 0.6, gamma: 0.88 }, 14, nextFrame); }
     finally { msg.textContent = ''; msg.className = ''; }
+  } else if (S.mode === 'retrato') {
+    // Congela o quadro para a máscara e a foto serem do mesmo instante.
+    const still = document.createElement('canvas'); still.width = w; still.height = h;
+    still.getContext('2d').drawImage(video, c.x * video.videoWidth, c.y * video.videoHeight, c.pw, c.ph, 0, 0, w, h);
+    const all = { x: 0, y: 0, w: 1, h: 1 }, m = personMask(still, w, h, all);
+    if (m.cover > PERSON) r.drawPortrait(still, w, h, { crop: all, look: look() }, m, S.blur);
+    else { r.draw(still, w, h, { crop: all, look: look() }); toast('Ninguém reconhecido: foto salva sem desfoque.'); }
+    still.width = still.height = 1; // devolve a memória logo
   } else {
     r.draw(video, w, h, { crop: c, look: look() });
   }
@@ -239,6 +274,7 @@ let cancelTimer = null;
 async function takePhoto() {
   if (cancelTimer) { cancelTimer(); return; }
   if (busy || !ready || !video.videoWidth) return;
+  if (S.mode === 'retrato' && !portraitReady()) { toast('O Retrato ainda não carregou.'); return; }
   busy = true;
   let white = null;
   try {
@@ -436,6 +472,9 @@ function ui() {
   $('tab-styles').classList.toggle('on', S.style !== 'padrao');
   $('tab-styles').textContent = S.style === 'padrao' ? 'Estilo' : STYLES[S.style].nome;
   $('tab-ev').classList.toggle('on', S.ev !== 0);
+  $('tab-blur').hidden = S.mode !== 'retrato';
+  if (S.mode !== 'retrato') { $('blurbox').hidden = true; $('tab-blur').ariaExpanded = 'false'; }
+  $('blur').value = S.blur; $('blurout').textContent = `${Math.round(S.blur * 100)}%`;
   $('evout').textContent = `${S.ev > 0 ? '+' : ''}${S.ev.toFixed(1).replace('.', ',')}`;
   document.querySelectorAll('#styles button').forEach(b => {
     b.classList.toggle('on', b.dataset.style === S.style); b.setAttribute('aria-pressed', b.dataset.style === S.style);
@@ -456,7 +495,9 @@ function ui() {
   layout();
 }
 function setMode(m) {
-  if (rec || busy || m === S.mode) return;
+  if (rec || busy) return;
+  if (m === 'retrato') preparePortrait(); else $('hint').textContent = '';
+  if (m === S.mode) return;
   if (isMovie()) torch(false);
   S.mode = m; S.flash = false; S.zoom = Math.min(S.zoom, maxZoom());
   ui(); openCamera();
@@ -480,12 +521,13 @@ $('level').onclick = toggleLevel;
 $('flip').onclick = change(() => { S.front = !S.front; S.zoom = 1; S.flash = false; }, true);
 $('retry').onclick = openCamera;
 $('ev').oninput = e => { S.ev = Number(e.target.value); ui(); };
+$('blur').oninput = e => { S.blur = Number(e.target.value); persist(); ui(); };
 $('ev').ondblclick = () => { S.ev = 0; $('ev').value = 0; ui(); };
-for (const [tab, panel] of [['tab-styles', 'styles'], ['tab-ev', 'evbox']]) {
+const PANELS = [['tab-styles', 'styles'], ['tab-ev', 'evbox'], ['tab-blur', 'blurbox']];
+for (const [tab, panel] of PANELS) {
   $(tab).onclick = () => {
     const open = $(panel).hidden;
-    $('styles').hidden = $('evbox').hidden = true;
-    $('tab-styles').ariaExpanded = $('tab-ev').ariaExpanded = 'false';
+    for (const [t, p] of PANELS) { $(p).hidden = true; $(t).ariaExpanded = 'false'; }
     $(panel).hidden = !open; $(tab).ariaExpanded = String(open);
   };
 }

@@ -54,6 +54,8 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 #count.msg { font-size: 20px; font-weight: 600; }
 #clock { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); background: var(--rec); color: #000; font-weight: 700; padding: 2px 10px; border-radius: 6px; font-variant-numeric: tabular-nums; }
 #info { position: absolute; top: 12px; left: 12px; font-size: 12px; color: #fffc; text-shadow: 0 1px 3px #000; font-variant-numeric: tabular-nums; }
+#hint { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 86%; padding: 6px 12px; border-radius: 8px; background: #000a; font-size: 14px; text-align: center; pointer-events: none; }
+#hint:empty { display: none; }
 #zooms { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); display: flex; }
 #zooms button { padding: 0; display: grid; place-items: center; }
 #zooms span { display: grid; place-items: center; min-width: 34px; height: 34px; padding: 0 6px; border-radius: 17px; background: #000a; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -69,11 +71,11 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 #styles { display: flex; overflow-x: auto; padding: 0 12px; scrollbar-width: none; }
 #styles button { flex: none; white-space: nowrap; font-size: 14px; }
 #styles .on { color: var(--accent); font-weight: 600; }
-#evbox { display: flex; align-items: center; gap: 12px; padding: 0 20px; min-height: 44px; max-width: 460px; margin: auto; }
-#ev { flex: 1; min-width: 0; accent-color: var(--accent); }
-#evout { width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
+#evbox, #blurbox { display: flex; align-items: center; gap: 12px; padding: 0 20px; min-height: 44px; max-width: 460px; margin: auto; }
+#ev, #blur { flex: 1; min-width: 0; accent-color: var(--accent); }
+#evout, #blurout { width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
 #modes { display: flex; justify-content: center; }
-#modes button { font-size: 14px; }
+#modes button { font-size: 14px; padding: 0 9px; }
 #modes .on { color: var(--accent); font-weight: 600; }
 #main { display: flex; align-items: center; justify-content: space-around; padding: 6px 12px; }
 #open-gallery { width: 52px; height: 52px; border-radius: 10px; background: var(--panel) center/cover; padding: 0; }
@@ -93,7 +95,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
   #main { flex-direction: column-reverse; height: 100%; }
   #modes { flex-direction: column; }
   #tools { width: 190px; }
-  #evbox { padding: 0 8px; }
+  #evbox, #blurbox { padding: 0 8px; }
 }
 
 /* Galeria */

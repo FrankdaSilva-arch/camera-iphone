@@ -44,6 +44,7 @@
       <div id="count" aria-live="assertive"></div>
       <div id="clock" hidden></div>
       <div id="info"></div>
+      <div id="hint" role="status"></div>
       <div id="zooms" role="group" aria-label="Zoom"></div>
     </div>
     <div id="error" hidden>
@@ -60,15 +61,22 @@
         <input id="ev" type="range" min="-2" max="2" step="0.1" value="0">
         <output id="evout">0,0</output>
       </label>
+      <label id="blurbox" hidden>
+        <span>Fundo</span>
+        <input id="blur" type="range" min="0.1" max="1" step="0.05" value="0.6">
+        <output id="blurout">60%</output>
+      </label>
       <div id="tabs">
         <button id="tab-styles" aria-expanded="false">Estilo</button>
         <button id="tab-ev" aria-expanded="false">Luz</button>
+        <button id="tab-blur" aria-expanded="false" hidden>Fundo</button>
       </div>
     </div>
     <nav id="modes" aria-label="Modo">
       <button data-mode="lapso">Time-lapse</button>
       <button data-mode="video">Vídeo</button>
       <button data-mode="foto">Foto</button>
+      <button data-mode="retrato">Retrato</button>
       <button data-mode="noite">Noite</button>
     </nav>
     <div id="main">
