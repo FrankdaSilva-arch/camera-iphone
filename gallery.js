@@ -1,4 +1,4 @@
-import * as store from './store.js?v=6';
+import * as store from './store.js?v=7';
 const $ = id => document.getElementById(id);
 
 let toastTimer;
@@ -89,7 +89,7 @@ function details(m, f) {
     ['Hora', d.toLocaleTimeString('pt-BR')],
     ['Resolução', `${m.w} × ${m.h}${isVideo ? '' : ` (${num(m.w * m.h / 1e6)} MP)`}`],
     ['Tamanho', f.size < 1048576 ? `${Math.max(1, Math.round(f.size / 1024))} KB` : `${num(f.size / 1048576)} MB`],
-    ['Formato', m.type.includes('jpeg') ? 'JPEG' : m.type.includes('webm') ? 'WebM' : 'MP4'],
+    ['Formato', m.type.includes('png') ? 'PNG (sem perdas)' : m.type.includes('jpeg') ? 'JPEG' : m.type.includes('webm') ? 'WebM' : 'MP4'],
   ];
   if (m.duration) rows.push(['Duração', m.duration]);
   if (i) {

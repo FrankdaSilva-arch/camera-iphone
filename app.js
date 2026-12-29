@@ -1,7 +1,7 @@
-import { Renderer, STYLES } from './render.js?v=6';
-import * as store from './store.js?v=6';
-import { loadPortrait, portraitReady, personMask } from './portrait.js?v=6';
-import { initGallery, refreshThumb, toast } from './gallery.js?v=6';
+import { Renderer, STYLES } from './render.js?v=7';
+import * as store from './store.js?v=7';
+import { loadPortrait, portraitReady, personMask } from './portrait.js?v=7';
+import { initGallery, refreshThumb, toast } from './gallery.js?v=7';
 
 const $ = id => document.getElementById(id);
 const app = $('app'), video = $('video'), frame = $('frame'), stage = $('stage');
@@ -125,7 +125,7 @@ function stopListening() {
 }
 async function listen(s) {
   try {
-    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=6'));
+    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=7'));
     await Promise.race([audioCtx.resume(), wait(1000)]);
     if (s !== stream || !s.getAudioTracks().length) return;
     stopListening();
@@ -267,6 +267,7 @@ const photoRenderer = () => {
   return photoR;
 };
 const toJpeg = (canvas, q = 0.95) => new Promise((ok, no) => canvas.toBlob(b => b ? ok(b) : no(new Error('sem imagem')), 'image/jpeg', q));
+const toPng = canvas => new Promise((ok, no) => canvas.toBlob(b => b ? ok(b) : no(new Error('sem imagem')), 'image/png'));
 function thumbOf(src, w, h) {
   const c = document.createElement('canvas'); c.width = c.height = 300;
   const s = Math.min(w, h);
@@ -281,7 +282,7 @@ const shotInfo = () => ({
 });
 async function keep(blob, type, w, h, thumb, extra = {}) {
   const date = extra.date ?? Date.now();
-  if (type === 'image/jpeg') blob = await store.withExifDate(blob, date);
+  if (type === 'image/png') blob = store.withDate(blob, date);
   try {
     await store.save({ id: `${date}-${Math.random().toString(36).slice(2, 8)}`, date, type, w, h, thumb, duration: extra.duration, info: extra.info }, blob);
   } catch (e) {
@@ -314,8 +315,11 @@ async function shoot() {
   }
   blink();
   const thumb = thumbOf(r.canvas, w, h);
-  const blob = await toJpeg(r.canvas);
-  await keep(blob, 'image/jpeg', w, h, await thumb, { date, info });
+  app.classList.add('saving'); // o PNG é grande: mostra que ainda está guardando
+  try {
+    const blob = await toPng(r.canvas);
+    await keep(blob, 'image/png', w, h, await thumb, { date, info });
+  } finally { app.classList.remove('saving'); }
 }
 
 let cancelTimer = null;
