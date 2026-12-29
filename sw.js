@@ -1,5 +1,5 @@
 // Rede primeiro (sempre a versão mais nova), cache quando estiver sem internet.
-const CACHE = 'camera-v3';
+const CACHE = 'camera-v4';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'render.js', 'store.js', 'portrait.js', 'clap.js', 'gallery.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-512.png'];
 // Biblioteca e modelo do Retrato: endereços com versão fixa, então o cache vale para sempre.
 const LIBS = 'libs-1';

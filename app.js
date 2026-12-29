@@ -11,12 +11,12 @@ const even = n => Math.max(2, Math.round(n / 2) * 2);
 
 /* ---------- Estado ---------- */
 const saved = (() => { try { return JSON.parse(localStorage.camera || '{}'); } catch { return {}; } })();
-const S = { aspect: '4:3', res: '1080p', fps: 30, timer: 0, grid: false, style: 'padrao', blur: 0.6, ...saved,
+const S = { aspect: '4:3', res: '1080p', fps: 30, timer: 0, grid: false, style: 'padrao', blur: 0.6, remote: null, ...saved,
   mode: 'foto', front: false, zoom: 1, ev: 0, flash: false, clap: false };
 if (!STYLES[S.style]) S.style = 'padrao';
 function persist() {
-  const { aspect, res, fps, timer, grid, style, blur } = S;
-  try { localStorage.camera = JSON.stringify({ aspect, res, fps, timer, grid, style, blur }); } catch { /* sem armazenamento */ }
+  const { aspect, res, fps, timer, grid, style, blur, remote } = S;
+  try { localStorage.camera = JSON.stringify({ aspect, res, fps, timer, grid, style, blur, remote }); } catch { /* sem armazenamento */ }
 }
 const isMovie = () => S.mode === 'video' || S.mode === 'lapso';
 
@@ -605,12 +605,51 @@ let tabbing = false, lastRemote = 0; // quem navega com Tab continua acionando o
 addEventListener('pointerdown', () => { tabbing = false; }, true);
 for (const type of ['keydown', 'keyup']) addEventListener(type, e => {
   if (e.key === 'Tab') tabbing = true;
-  if (!REMOTE.has(e.key) || tabbing || !$('gallery').hidden || !$('error').hidden) return;
+  if (learning) {
+    if (e.key === 'Tab') return;
+    e.preventDefault();
+    if (type === 'keydown') endLearning(e);
+    return;
+  }
+  const mine = S.remote && S.remote === keyId(e);
+  if (!mine && (!REMOTE.has(e.key) || tabbing)) return;
+  if (!$('settings').hidden || !$('gallery').hidden || !$('error').hidden) return;
   e.preventDefault(); // não aciona também o último botão tocado
   if (type === 'keyup' || e.repeat || e.timeStamp - lastRemote < 500) return; // alguns controles mandam dois sinais por toque
   lastRemote = e.timeStamp;
   pressShutter();
 }, true);
+
+/* ---------- Configurações: aprender o botão do controle ---------- */
+let learning = null;
+const keyId = e => `${e.key}|${e.code}|${e.keyCode}`;
+function remoteUi(text, waiting = false) {
+  $('r-status').textContent = text ?? (S.remote ? 'Controle configurado. Volte à câmera e aperte o botão para fotografar.' : 'Nenhum botão ensinado ainda.');
+  $('r-status').classList.toggle('wait', waiting);
+  $('r-learn').textContent = waiting ? 'Cancelar' : S.remote ? 'Ensinar outro botão' : 'Ensinar botão do controle';
+  $('r-forget').hidden = waiting || !S.remote;
+}
+function stopLearning() { clearInterval(learning); learning = null; $('r-catch').blur(); }
+function startLearning() {
+  let left = 15;
+  const show = () => remoteUi(`Aperte agora o botão do controle… ${left}`, true);
+  $('r-catch').focus(); // garante que o iOS mande as teclas para a página
+  learning = setInterval(() => {
+    if (--left > 0) return show();
+    stopLearning();
+    remoteUi('Nenhum sinal chegou à app. Se o volume mudou quando você apertou, esse botão só controla o volume e não pode tirar fotos aqui. Tente outro botão do controle ou use a Palma.');
+  }, 1000);
+  show();
+}
+function endLearning(e) {
+  stopLearning();
+  S.remote = keyId(e); lastRemote = e.timeStamp;
+  persist(); remoteUi();
+}
+$('open-settings').onclick = () => { if (rec || busy) return; remoteUi(); $('settings').hidden = false; };
+$('s-close').onclick = () => { if (learning) stopLearning(); $('settings').hidden = true; };
+$('r-learn').onclick = () => { if (learning) { stopLearning(); remoteUi(); } else startLearning(); };
+$('r-forget').onclick = () => { S.remote = null; persist(); remoteUi(); };
 
 // Pinça para zoom
 const fingers = new Map(); let pinch = null;
