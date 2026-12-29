@@ -273,11 +273,17 @@ function thumbOf(src, w, h) {
   c.getContext('2d').drawImage(src, (w - s) / 2, (h - s) / 2, s, s, 0, 0, 300, 300);
   return toJpeg(c, 0.8);
 }
+// Ajustes usados na captura, mostrados em "Informações" na galeria.
+const shotInfo = () => ({
+  mode: S.mode, lens: S.front ? 'frontal' : usingUltra ? 'ultra' : 'principal', zoom: Math.round(S.zoom * 10) / 10,
+  style: STYLES[S.style].nome, ev: S.ev, flash: S.flash,
+  fps: S.mode === 'video' ? Math.round(track?.getSettings?.().frameRate || S.fps) : undefined,
+});
 async function keep(blob, type, w, h, thumb, extra = {}) {
   const date = extra.date ?? Date.now();
   if (type === 'image/jpeg') blob = await store.withExifDate(blob, date);
   try {
-    await store.save({ id: `${date}-${Math.random().toString(36).slice(2, 8)}`, date, type, w, h, thumb, duration: extra.duration }, blob);
+    await store.save({ id: `${date}-${Math.random().toString(36).slice(2, 8)}`, date, type, w, h, thumb, duration: extra.duration, info: extra.info }, blob);
   } catch (e) {
     toast(e?.name === 'QuotaExceededError' ? 'Sem espaço. Salve em Fotos e apague itens da galeria.' : 'Não foi possível guardar o arquivo.');
     return;
@@ -287,7 +293,7 @@ async function keep(blob, type, w, h, thumb, extra = {}) {
 function blink() { const b = $('blink'); b.classList.remove('go'); void b.offsetWidth; b.classList.add('go'); }
 
 async function shoot() {
-  const r = photoRenderer(), c = cropRect(), date = Date.now();
+  const r = photoRenderer(), c = cropRect(), date = Date.now(), info = shotInfo();
   let w = even(c.pw), h = even(c.ph);
   if (S.mode === 'noite') {
     const k = Math.min(1, 3264 / Math.max(w, h)); // limite de memória gráfica
@@ -300,7 +306,7 @@ async function shoot() {
     const still = document.createElement('canvas'); still.width = w; still.height = h;
     still.getContext('2d').drawImage(video, c.x * video.videoWidth, c.y * video.videoHeight, c.pw, c.ph, 0, 0, w, h);
     const all = { x: 0, y: 0, w: 1, h: 1 }, m = personMask(still, w, h, all);
-    if (m.cover > PERSON) r.drawPortrait(still, w, h, { crop: all, look: look() }, m, S.blur);
+    if (m.cover > PERSON) { r.drawPortrait(still, w, h, { crop: all, look: look() }, m, S.blur); info.blur = S.blur; }
     else { r.draw(still, w, h, { crop: all, look: look() }); toast('Ninguém reconhecido: foto salva sem desfoque.'); }
     still.width = still.height = 1; // devolve a memória logo
   } else {
@@ -309,7 +315,7 @@ async function shoot() {
   blink();
   const thumb = thumbOf(r.canvas, w, h);
   const blob = await toJpeg(r.canvas);
-  await keep(blob, 'image/jpeg', w, h, await thumb, { date });
+  await keep(blob, 'image/jpeg', w, h, await thumb, { date, info });
 }
 
 let cancelTimer = null;
@@ -422,6 +428,7 @@ function startLapse() {
 }
 
 function begin(r) {
+  r.info = shotInfo();
   rec = r;
   app.classList.add('recording');
   $('clock').hidden = false; $('clock').textContent = '00:00';
@@ -443,7 +450,7 @@ async function endRecording() {
       if (r.mr.state !== 'inactive') r.mr.stop();
       const blob = await r.mr.result;
       if (!blob.size) throw new Error('vídeo vazio');
-      await keep(blob, blob.type, r.w, r.h, await r.thumb, { date: r.start, duration: clockText(secs) });
+      await keep(blob, blob.type, r.w, r.h, await r.thumb, { date: r.start, duration: clockText(secs), info: r.info });
     } else await buildLapse(r);
   } catch (e) { console.error(e); toast('O vídeo não pôde ser guardado.'); }
   finally { r.renderer?.gl.getExtension('WEBGL_lose_context')?.loseContext(); }
@@ -469,7 +476,7 @@ async function buildLapse(r) {
     }
     mr.stop();
     const blob = await mr.result;
-    await keep(blob, blob.type, r.w, r.h, thumb, { date: r.start, duration: clockText(r.frames.length / 30) });
+    await keep(blob, blob.type, r.w, r.h, thumb, { date: r.start, duration: clockText(r.frames.length / 30), info: r.info });
     toast('Time-lapse pronto');
   } finally { busy = false; msg.textContent = ''; msg.className = ''; }
 }

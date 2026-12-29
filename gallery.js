@@ -79,6 +79,38 @@ function setSelecting(on) {
   bar();
 }
 
+const num = (n, d = 1) => n.toFixed(d).replace('.', ',');
+const MODES = { foto: 'Foto', retrato: 'Retrato', noite: 'Noite', video: 'Vídeo', lapso: 'Time-lapse' };
+const LENSES = { principal: 'Traseira principal', ultra: 'Traseira ultra-angular', frontal: 'Frontal' };
+function details(m, f) {
+  const d = new Date(m.date), i = m.info, isVideo = m.type.startsWith('video');
+  const rows = [
+    ['Data', d.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })],
+    ['Hora', d.toLocaleTimeString('pt-BR')],
+    ['Resolução', `${m.w} × ${m.h}${isVideo ? '' : ` (${num(m.w * m.h / 1e6)} MP)`}`],
+    ['Tamanho', f.size < 1048576 ? `${Math.max(1, Math.round(f.size / 1024))} KB` : `${num(f.size / 1048576)} MB`],
+    ['Formato', m.type.includes('jpeg') ? 'JPEG' : m.type.includes('webm') ? 'WebM' : 'MP4'],
+  ];
+  if (m.duration) rows.push(['Duração', m.duration]);
+  if (i) {
+    rows.push(['Modo', MODES[i.mode]], ['Câmera', LENSES[i.lens]], ['Zoom', `${String(i.zoom).replace('.', ',')}×`]);
+    if (i.fps) rows.push(['Quadros', `${i.fps} fps`]);
+    rows.push(['Estilo', i.style], ['Luz', `${i.ev > 0 ? '+' : ''}${num(i.ev)}`]);
+    if (i.mode === 'retrato') rows.push(['Desfoque do fundo', i.blur ? `${Math.round(i.blur * 100)}%` : 'Não aplicado']);
+    rows.push(['Flash', i.flash ? 'Ligado' : 'Desligado']);
+  }
+  rows.push(['Arquivo', f.name]);
+  $('v-info').replaceChildren(...rows.map(([k, v]) => {
+    const r = document.createElement('div'), t = document.createElement('dt'), x = document.createElement('dd');
+    t.textContent = k; x.textContent = v; r.append(t, x);
+    return r;
+  }));
+}
+function showInfo(on) {
+  $('v-info').hidden = !on; $('v-info').scrollTop = 0;
+  $('v-more').setAttribute('aria-expanded', on);
+}
+
 async function view(m) {
   let f;
   try { f = await load(m); } catch { toast('Este arquivo não pôde ser aberto.'); return; }
@@ -89,6 +121,7 @@ async function view(m) {
   el.src = viewUrl;
   $('v-media').replaceChildren(el);
   $('v-meta').textContent = `${m.w} × ${m.h} · ${(f.size / 1048576).toFixed(1).replace('.', ',')} MB`;
+  details(m, f); showInfo(false);
   $('viewer').hidden = false;
 }
 function closeView() {
@@ -113,6 +146,7 @@ export function initGallery({ onOpen, onClose }) {
   $('g-share').onclick = () => share([...selected.values()]);
   $('g-delete').onclick = () => erase([...selected.keys()]);
   $('v-close').onclick = closeView;
+  $('v-more').onclick = () => showInfo($('v-info').hidden);
   $('v-share').onclick = () => share([current.f]);
   $('v-delete').onclick = async () => { if (await erase([current.m.id])) closeView(); };
 }
