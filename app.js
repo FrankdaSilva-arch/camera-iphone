@@ -544,11 +544,28 @@ addEventListener('pointercancel', release);
 $('shutter').oncontextmenu = e => e.preventDefault();
 $('shutter').onclick = () => {
   if (held) { held = false; return; }
+  pressShutter();
+};
+function pressShutter() {
   if (rec) endRecording();
   else if (S.mode === 'video') { if (!busy) startVideo(); }
   else if (S.mode === 'lapso') { if (!busy) startLapse(); }
   else takePhoto();
-};
+}
+
+// Controle Bluetooth: funciona quando ele age como teclado (Enter, espaço...).
+// O iOS não entrega os botões de volume a páginas web; os nomes ficam aqui para navegadores que entregam.
+const REMOTE = new Set(['Enter', ' ', 'AudioVolumeUp', 'AudioVolumeDown', 'VolumeUp', 'VolumeDown', 'Camera', 'MediaPlayPause', 'PageUp', 'PageDown']);
+let tabbing = false, lastRemote = 0; // quem navega com Tab continua acionando o botão em foco
+addEventListener('pointerdown', () => { tabbing = false; }, true);
+for (const type of ['keydown', 'keyup']) addEventListener(type, e => {
+  if (e.key === 'Tab') tabbing = true;
+  if (!REMOTE.has(e.key) || tabbing || !$('gallery').hidden || !$('error').hidden) return;
+  e.preventDefault(); // não aciona também o último botão tocado
+  if (type === 'keyup' || e.repeat || e.timeStamp - lastRemote < 500) return; // alguns controles mandam dois sinais por toque
+  lastRemote = e.timeStamp;
+  pressShutter();
+}, true);
 
 // Pinça para zoom
 const fingers = new Map(); let pinch = null;
