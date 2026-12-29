@@ -1,4 +1,4 @@
-import * as store from './store.js';
+import * as store from './store.js?v=6';
 const $ = id => document.getElementById(id);
 
 let toastTimer;

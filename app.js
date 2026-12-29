@@ -1,7 +1,7 @@
-import { Renderer, STYLES } from './render.js';
-import * as store from './store.js';
-import { loadPortrait, portraitReady, personMask } from './portrait.js';
-import { initGallery, refreshThumb, toast } from './gallery.js';
+import { Renderer, STYLES } from './render.js?v=6';
+import * as store from './store.js?v=6';
+import { loadPortrait, portraitReady, personMask } from './portrait.js?v=6';
+import { initGallery, refreshThumb, toast } from './gallery.js?v=6';
 
 const $ = id => document.getElementById(id);
 const app = $('app'), video = $('video'), frame = $('frame'), stage = $('stage');
@@ -125,7 +125,7 @@ function stopListening() {
 }
 async function listen(s) {
   try {
-    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js'));
+    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=6'));
     await Promise.race([audioCtx.resume(), wait(1000)]);
     if (s !== stream || !s.getAudioTracks().length) return;
     stopListening();
@@ -696,4 +696,4 @@ eachFrame(onFrame);
 openCamera();
 refreshThumb().catch(() => toast('A galeria não está disponível em navegação privada.'));
 navigator.storage?.persist?.();
-if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
