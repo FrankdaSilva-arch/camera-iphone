@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Câmera</title>
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Câmera">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="app" data-mode="foto">
+  <header id="top">
+    <button id="flash" class="chip" aria-label="Flash" aria-pressed="false">
+      <svg viewBox="0 0 24 24"><path d="M13 2 5 14h6l-1 8 8-12h-6z"/></svg>
+    </button>
+    <button id="timer" class="chip" aria-label="Temporizador">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg><span></span>
+    </button>
+    <button id="aspect" class="chip text" aria-label="Formato">4:3</button>
+    <button id="res" class="chip text" aria-label="Resolução">1080p</button>
+    <button id="fps" class="chip text" aria-label="Quadros por segundo">30 fps</button>
+    <button id="grid" class="chip" aria-label="Grade" aria-pressed="false">
+      <svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM9.3 4v16M14.7 4v16M4 9.3h16M4 14.7h16"/></svg>
+    </button>
+    <button id="level" class="chip" aria-label="Nível" aria-pressed="false">
+      <svg viewBox="0 0 24 24"><path d="M2 12h5M17 12h5"/><circle cx="12" cy="12" r="4"/></svg>
+    </button>
+  </header>
+
+  <section id="stage">
+    <div id="frame">
+      <video id="video" playsinline muted autoplay></video>
+      <canvas id="preview" hidden></canvas>
+      <div id="gridlines" hidden></div>
+      <div id="levelline" hidden><i></i></div>
+      <div id="blink"></div>
+      <div id="count" aria-live="assertive"></div>
+      <div id="clock" hidden></div>
+      <div id="info"></div>
+      <div id="zooms" role="group" aria-label="Zoom"></div>
+    </div>
+    <div id="error" hidden>
+      <p></p>
+      <button id="retry">Tentar de novo</button>
+    </div>
+  </section>
+
+  <footer id="controls">
+    <div id="tools">
+      <div id="styles" role="group" aria-label="Estilos" hidden></div>
+      <label id="evbox" hidden>
+        <span>Luz</span>
+        <input id="ev" type="range" min="-2" max="2" step="0.1" value="0">
+        <output id="evout">0,0</output>
+      </label>
+      <div id="tabs">
+        <button id="tab-styles" aria-expanded="false">Estilo</button>
+        <button id="tab-ev" aria-expanded="false">Luz</button>
+      </div>
+    </div>
+    <nav id="modes" aria-label="Modo">
+      <button data-mode="lapso">Time-lapse</button>
+      <button data-mode="video">Vídeo</button>
+      <button data-mode="foto">Foto</button>
+      <button data-mode="noite">Noite</button>
+    </nav>
+    <div id="main">
+      <button id="open-gallery" aria-label="Abrir galeria"></button>
+      <button id="shutter" aria-label="Capturar"><i></i></button>
+      <button id="flip" aria-label="Trocar câmera">
+        <svg viewBox="0 0 24 24"><path d="M4 11a8 8 0 0 1 14-4l2 2M20 4v5h-5M20 13a8 8 0 0 1-14 4l-2-2M4 20v-5h5"/></svg>
+      </button>
+    </div>
+  </footer>
+</main>
+
+<section id="gallery" hidden>
+  <header>
+    <button id="g-close">Câmera</button>
+    <h1>Galeria</h1>
+    <button id="g-select">Selecionar</button>
+  </header>
+  <p id="g-empty">Nenhuma foto ainda. O que você capturar aparece aqui.</p>
+  <div id="g-grid"></div>
+  <footer id="g-bar" hidden>
+    <button id="g-share">Salvar em Fotos</button>
+    <button id="g-delete" class="danger">Apagar</button>
+  </footer>
+</section>
+
+<section id="viewer" hidden>
+  <header>
+    <button id="v-close">Voltar</button>
+    <span id="v-meta"></span>
+  </header>
+  <div id="v-media"></div>
+  <footer>
+    <button id="v-share">Salvar em Fotos</button>
+    <button id="v-delete" class="danger">Apagar</button>
+  </footer>
+</section>
+
+<div id="toast" role="status"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
