@@ -12,7 +12,7 @@ const even = n => Math.max(2, Math.round(n / 2) * 2);
 /* ---------- Estado ---------- */
 const saved = (() => { try { return JSON.parse(localStorage.camera || '{}'); } catch { return {}; } })();
 const S = { aspect: '4:3', res: '1080p', fps: 30, timer: 0, grid: false, style: 'padrao', blur: 0.6, ...saved,
-  mode: 'foto', front: false, zoom: 1, ev: 0, flash: false };
+  mode: 'foto', front: false, zoom: 1, ev: 0, flash: false, clap: false };
 if (!STYLES[S.style]) S.style = 'padrao';
 function persist() {
   const { aspect, res, fps, timer, grid, style, blur } = S;
@@ -29,6 +29,7 @@ let previewR = null, photoR = null;
 
 /* ---------- Abrir a câmera ---------- */
 function stopStream() {
+  stopListening();
   stream?.getTracks().forEach(t => t.stop());
   stream = track = null; ready = false;
 }
@@ -42,7 +43,15 @@ function constraints(deviceId) {
 }
 async function getStream(deviceId) {
   const v = constraints(deviceId);
-  if (S.mode !== 'video') return navigator.mediaDevices.getUserMedia({ video: v });
+  if (S.mode !== 'video') {
+    if (S.clap && !isMovie()) {
+      // Sem os filtros de voz, que apagariam a palma.
+      const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+      try { return await navigator.mediaDevices.getUserMedia({ video: v, audio }); }
+      catch { S.clap = false; toast('Sem acesso ao microfone: a palma foi desligada.'); }
+    }
+    return navigator.mediaDevices.getUserMedia({ video: v });
+  }
   try { return await navigator.mediaDevices.getUserMedia({ video: v, audio: true }); }
   catch (e) {
     const s = await navigator.mediaDevices.getUserMedia({ video: v });
@@ -93,6 +102,7 @@ async function openCamera() {
     ready = true;
     if (!canFlash()) S.flash = false;
     applyZoom(); syncTorch(); ui();
+    if (S.clap && !isMovie()) listen(s);
   } catch (e) {
     if (token !== openToken) return;
     showError(e.name === 'NotAllowedError'
@@ -106,6 +116,38 @@ function showError(msg) {
   $('error').firstElementChild.textContent = msg;
   $('error').hidden = false;
 }
+
+/* ---------- Disparo por palma ---------- */
+let audioCtx = null, clapModule = null, clapNodes = null;
+function stopListening() {
+  clapNodes?.forEach(n => n.disconnect());
+  clapNodes = null;
+}
+async function listen(s) {
+  try {
+    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js'));
+    await Promise.race([audioCtx.resume(), wait(1000)]);
+    if (s !== stream || !s.getAudioTracks().length) return;
+    stopListening();
+    const src = audioCtx.createMediaStreamSource(s), node = new AudioWorkletNode(audioCtx, 'clap');
+    const mute = audioCtx.createGain(); mute.gain.value = 0; // mantém a análise ativa sem tocar nada
+    src.connect(node).connect(mute).connect(audioCtx.destination);
+    node.port.onmessage = () => { if (s === stream && S.clap && !busy && !rec) takePhoto(2); };
+    clapNodes = [src, node, mute];
+  } catch (e) {
+    console.error(e); clapModule = null; S.clap = false; ui();
+    toast('O disparo por palma não funcionou neste aparelho.');
+  }
+}
+function toggleClap() {
+  S.clap = !S.clap;
+  if (!S.clap) { toast('Palma desligada'); return; }
+  audioCtx ??= new AudioContext(); // precisa nascer de um toque no iOS
+  audioCtx.resume();
+  toast('Bata uma palma: a foto sai em 2 segundos');
+}
+// Depois de uma ligação ou de sair da app, o iOS pausa o áudio até um novo toque.
+addEventListener('pointerup', () => { if (S.clap && audioCtx?.state !== 'running') audioCtx?.resume(); });
 
 /* ---------- Zoom ---------- */
 const lensZoom = () => usingUltra ? S.zoom * 2 : S.zoom;
@@ -271,14 +313,15 @@ async function shoot() {
 }
 
 let cancelTimer = null;
-async function takePhoto() {
+async function takePhoto(minDelay = 0) {
   if (cancelTimer) { cancelTimer(); return; }
   if (busy || !ready || !video.videoWidth) return;
   if (S.mode === 'retrato' && !portraitReady()) { toast('O Retrato ainda não carregou.'); return; }
   busy = true;
   let white = null;
   try {
-    if (S.timer && !(await countdown(S.timer))) return;
+    const delay = Math.max(S.timer, minDelay); // na palma, dá tempo de baixar as mãos
+    if (delay && !(await countdown(delay))) return;
     if (!ready) return;
     if (S.flash) {
       if (S.front) {
@@ -464,6 +507,7 @@ function ui() {
   $('flash').setAttribute('aria-pressed', S.flash);
   $('timer').classList.toggle('on', S.timer > 0);
   $('timer').lastElementChild.textContent = S.timer ? `${S.timer}s` : '';
+  $('clap').setAttribute('aria-pressed', S.clap);
   $('aspect').textContent = S.aspect;
   $('res').textContent = S.res;
   $('fps').textContent = `${S.fps} fps`;
@@ -517,6 +561,7 @@ $('aspect').onclick = change(() => { S.aspect = cycle(['4:3', '16:9', '1:1'], S.
 $('res').onclick = change(() => { S.res = cycle(['1080p', '4K'], S.res); }, true);
 $('fps').onclick = change(() => { S.fps = cycle([30, 60], S.fps); }, true);
 $('grid').onclick = change(() => { S.grid = !S.grid; });
+$('clap').onclick = change(toggleClap, true);
 $('level').onclick = toggleLevel;
 $('flip').onclick = change(() => { S.front = !S.front; S.zoom = 1; S.flash = false; }, true);
 $('retry').onclick = openCamera;

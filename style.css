@@ -32,7 +32,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 .chip.text { font-weight: 600; font-size: 14px; }
 .chip[aria-pressed="true"], .chip.on { color: var(--accent); }
 #app:not([data-mode="video"]) :is(#res, #fps),
-#app:is([data-mode="video"], [data-mode="lapso"]) :is(#aspect, #timer) { display: none; }
+#app:is([data-mode="video"], [data-mode="lapso"]) :is(#aspect, #timer, #clap) { display: none; }
 
 #stage { position: relative; display: grid; place-items: center; touch-action: none; min-height: 0; overflow: hidden; }
 #frame { position: relative; overflow: hidden; background: #0c0c0d; border-radius: 6px; }
