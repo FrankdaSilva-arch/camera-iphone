@@ -51,6 +51,9 @@ void main() {
   }
   o = vec4(c, smoothstep(.25, .75, s / n));
 }`.replace('uniform vec2 px;', 'uniform vec2 px; uniform vec4 crop;');
+// Retrato 1, com a máscara precisa: usa como veio, sem procurar borda pela cor (que gruda pedaços do fundo na pessoa).
+const FS_EXACT = HEAD + `uniform sampler2D mask;
+void main() { o = vec4(texture(tex, uv).rgb, texture(mask, tc).r); }`;
 // Retrato 2: desfoque em disco só com o fundo, para a pessoa não vazar em volta de si mesma.
 const FS_BLUR = HEAD + `uniform float radius, ratio, side;
 void main() {
@@ -201,7 +204,8 @@ export class Renderer {
     this.bind(2, null);
     this.bind(1, this.maskTex);
     gl.bindFramebuffer(gl.FRAMEBUFFER, a.fbo);
-    this.pass(lw, lh, { crop, flipY: false, with: this.extra.edge, set: { px: [step / lw, step / lh] } });
+    if (mask.exact) this.pass(lw, lh, { crop, flipY: false, with: this.extra.exact ??= this.program(FS_EXACT) });
+    else this.pass(lw, lh, { crop, flipY: false, with: this.extra.edge, set: { px: [step / lw, step / lh] } });
     this.bind(1, null);
     this.bind(0, a.tex);
     gl.bindFramebuffer(gl.FRAMEBUFFER, b.fbo);

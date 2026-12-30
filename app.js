@@ -1,8 +1,8 @@
-import { Renderer, STYLES } from './render.js?v=18';
-import * as store from './store.js?v=18';
-import { readMovie } from './media.js?v=18';
-import { loadPortrait, portraitReady, personMask } from './portrait.js?v=18';
-import { initGallery, refreshThumb, toast } from './gallery.js?v=18';
+import { Renderer, STYLES } from './render.js?v=19';
+import * as store from './store.js?v=19';
+import { readMovie } from './media.js?v=19';
+import { loadPortrait, portraitReady, personMask, loadFine, fineReady, fineMask } from './portrait.js?v=19';
+import { initGallery, refreshThumb, toast } from './gallery.js?v=19';
 
 const $ = id => document.getElementById(id);
 const app = $('app'), video = $('video'), frame = $('frame'), stage = $('stage');
@@ -232,7 +232,7 @@ function stopListening() {
 }
 async function listen(s) {
   try {
-    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=18'));
+    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=19'));
     await Promise.race([audioCtx.resume(), wait(1000)]);
     if (s !== stream || !s.getAudioTracks().length) return;
     stopListening();
@@ -363,6 +363,8 @@ function switchFocus() {
   focus.target = -focus.target;
   toast(focus.target > 0 ? 'Foco na pessoa' : 'Foco no fundo');
 }
+// O recorte preciso baixa em segundo plano; até ficar pronto, a foto usa o recorte rápido.
+function prepareFine() { if (!fineReady()) loadFine().catch(e => console.warn(e)); }
 async function preparePortrait() {
   if (portraitReady()) return;
   $('hint').textContent = 'Carregando o desfoque…';
@@ -450,13 +452,25 @@ async function shoot() {
     const still = document.createElement('canvas'); still.width = w; still.height = h;
     still.getContext('2d').drawImage(video, c.x * video.videoWidth, c.y * video.videoHeight, c.pw, c.ph, 0, 0, w, h);
     const all = { x: 0, y: 0, w: 1, h: 1 }, m = personMask(still, w, h, all);
-    if (m.cover > PERSON) { r.drawPortrait(still, w, h, { crop: all, look: look() }, m, S.blur); info.blur = S.blur; }
+    if (m.cover > PERSON) {
+      let best = null;
+      if (fineReady()) {
+        blink();
+        const msg = $('count'); msg.className = 'msg'; msg.textContent = 'Recortando o fundo…';
+        await wait(50); // mostra o aviso antes de o iPhone ficar ocupado
+        try { best = await fineMask(still, w, h, m); }
+        catch (e) { console.warn(e); }
+        finally { msg.textContent = ''; msg.className = ''; }
+      }
+      r.drawPortrait(still, w, h, { crop: all, look: look() }, best ?? m, S.blur);
+      info.blur = S.blur; info.cut = best ? 'Preciso' : 'Rápido';
+    }
     else { r.draw(still, w, h, { crop: all, look: look() }); toast('Ninguém reconhecido: foto salva sem desfoque.'); }
     still.width = still.height = 1; // devolve a memória logo
   } else {
     r.draw(video, w, h, { crop: c, look: look() });
   }
-  blink();
+  if (!info.cut || info.cut === 'Rápido') blink();
   const thumb = thumbOf(r.canvas, w, h);
   app.classList.add('saving'); // o PNG é grande: mostra que ainda está guardando
   try {
@@ -791,7 +805,7 @@ function ui() {
 function setMode(m) {
   if (rec || busy) return;
   $('hint').textContent = '';
-  if (m === 'retrato' || m === 'cinema') preparePortrait();
+  if (m === 'retrato' || m === 'cinema') preparePortrait().then(() => { if (S.mode === 'retrato' && portraitReady()) prepareFine(); });
   if (m === S.mode) return;
   if (isMovie()) torch(false);
   if (m === 'cinema') { resetFocus(); toast('Toque na imagem para trocar o foco'); }
