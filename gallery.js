@@ -1,5 +1,5 @@
-import * as store from './store.js?v=17';
-import { readMovie } from './media.js?v=17';
+import * as store from './store.js?v=18';
+import { readMovie } from './media.js?v=18';
 const $ = id => document.getElementById(id);
 
 let toastTimer;
@@ -10,7 +10,7 @@ export function toast(msg) {
   toastTimer = setTimeout(() => $('toast').classList.remove('show'), 2800);
 }
 
-let items = [], urls = [], thumbUrl, viewUrl, current = null;
+let items = [], urls = [], thumbUrl, current = null;
 let selecting = false;
 const selected = new Map(); // id -> File já carregado (o share() do iOS exige o toque recente)
 
@@ -133,24 +133,176 @@ function showInfo(on) {
   $('v-more').setAttribute('aria-expanded', on);
 }
 
-async function view(m) {
-  let f;
-  try { f = await load(m); } catch { toast('Este arquivo não pôde ser aberto.'); return; }
-  current = { m, f };
-  viewUrl = URL.createObjectURL(f);
-  const el = document.createElement(m.type.startsWith('video') ? 'video' : 'img');
-  if (el.tagName === 'VIDEO') { el.controls = true; el.playsInline = true; } else el.alt = 'Foto capturada';
-  el.src = viewUrl;
-  $('v-media').replaceChildren(el);
-  $('v-meta').textContent = `${m.w} × ${m.h} · ${(f.size / 1048576).toFixed(1).replace('.', ',')} MB`;
-  const movie = m.type.startsWith('video') && !m.type.includes('webm') ? await readMovie(f).catch(() => null) : null;
-  details(m, f, movie); showInfo(false);
+/* Visor: a foto aberta e as duas vizinhas ficam prontas, lado a lado, para passar com o dedo. */
+const slides = new Map(); // id -> { box, el, m, f, url }
+let at = -1;              // posição da foto aberta em items
+const GAP = 20;           // espaço entre as fotos ao arrastar
+
+function makeSlide(m) {
+  const s = { m, box: document.createElement('div') };
+  s.box.className = 'slide';
+  slides.set(m.id, s);
+  $('v-media').append(s.box);
+  s.ready = load(m).then(f => {
+    if (slides.get(m.id) !== s) return;
+    s.f = f; s.url = URL.createObjectURL(f);
+    const el = s.el = document.createElement(m.type.startsWith('video') ? 'video' : 'img');
+    if (el.tagName === 'VIDEO') { el.controls = true; el.playsInline = true; el.preload = 'metadata'; }
+    else { el.alt = 'Foto capturada'; el.draggable = false; }
+    el.src = s.url;
+    s.box.append(el);
+  });
+  s.ready.catch(() => {});
+  return s;
+}
+function dropSlide(s) {
+  slides.delete(s.m.id);
+  if (s.el?.tagName === 'VIDEO') { s.el.pause(); s.el.removeAttribute('src'); s.el.load(); }
+  s.box.remove();
+  if (s.url) URL.revokeObjectURL(s.url);
+}
+// Põe cada foto no lugar; dx = quanto o dedo arrastou.
+function place(dx = 0, smooth = false) {
+  const w = $('v-media').clientWidth + GAP;
+  for (const s of slides.values()) {
+    const k = items.indexOf(s.m) - at;
+    s.box.style.transition = smooth ? 'transform .28s cubic-bezier(.2,.8,.2,1)' : 'none';
+    s.box.style.transform = `translate3d(${k * w + dx}px,0,0)`;
+  }
+}
+async function show(i, smooth = false) {
+  resetZoom();
+  if (current?.el?.tagName === 'VIDEO') current.el.pause();
+  at = i;
+  const m = items[i], near = [items[i - 1], m, items[i + 1]].filter(Boolean);
+  for (const n of near) if (!slides.has(n.id)) {
+    const s = makeSlide(n), side = Math.sign(items.indexOf(n) - at);
+    s.box.style.transform = `translate3d(${side * 2 * $('v-media').clientWidth}px,0,0)`;
+  }
+  const s = current = slides.get(m.id);
+  place(0, smooth);
+  for (const o of [...slides.values()]) if (!near.includes(o.m)) dropSlide(o);
+  $('v-meta').textContent = `${i + 1} de ${items.length}`;
+  $('v-share').disabled = true;
+  try { await s.ready; } catch { if (current === s) toast('Este arquivo não pôde ser aberto.'); return; }
+  if (current !== s) return;
+  $('v-share').disabled = false;
+  $('v-meta').textContent = `${i + 1} de ${items.length} · ${m.w} × ${m.h} · ${num(s.f.size / 1048576)} MB`;
+  const movie = m.type.startsWith('video') && !m.type.includes('webm') ? await readMovie(s.f).catch(() => null) : null;
+  if (current === s) details(m, s.f, movie);
+}
+function view(m) {
+  $('v-info').replaceChildren(); showInfo(false);
   $('viewer').hidden = false;
+  show(items.indexOf(m));
 }
 function closeView() {
-  $('v-media').replaceChildren(); $('viewer').hidden = true;
-  if (viewUrl) URL.revokeObjectURL(viewUrl);
-  viewUrl = current = null;
+  current = null; at = -1;
+  for (const s of [...slides.values()]) dropSlide(s);
+  $('viewer').hidden = true;
+}
+
+/* Gestos do visor: um dedo passa as fotos (ou move a foto ampliada), dois dedos dão zoom, dois toques ampliam. */
+const MAX_ZOOM = 6;
+const zoom = { k: 1, x: 0, y: 0 };
+function applyZoom(smooth = false) {
+  const el = current?.el;
+  if (!el || el.tagName === 'VIDEO') return;
+  el.style.transition = smooth ? 'transform .22s ease-out' : 'none';
+  el.style.transform = zoom.k === 1 && !zoom.x && !zoom.y ? '' : `translate(${zoom.x}px,${zoom.y}px) scale(${zoom.k})`;
+}
+function resetZoom(smooth = false) { zoom.k = 1; zoom.x = zoom.y = 0; applyZoom(smooth); }
+// Não deixa a foto ampliada sair da tela.
+function clampZoom() {
+  const box = $('v-media'), el = current?.el, W = box.clientWidth, H = box.clientHeight;
+  zoom.k = Math.min(MAX_ZOOM, Math.max(1, zoom.k));
+  const fit = Math.min(W / (el?.naturalWidth || W), H / (el?.naturalHeight || H));
+  const mx = Math.max(0, ((el?.naturalWidth || W) * fit * zoom.k - W) / 2), my = Math.max(0, ((el?.naturalHeight || H) * fit * zoom.k - H) / 2);
+  zoom.x = Math.min(mx, Math.max(-mx, zoom.x)); zoom.y = Math.min(my, Math.max(-my, zoom.y));
+}
+// Amplia mantendo parado o ponto (px, py), medido a partir do centro.
+function zoomAt(k, px, py) {
+  zoom.x = px - (px - zoom.x) * k / zoom.k; zoom.y = py - (py - zoom.y) * k / zoom.k; zoom.k = k;
+}
+function initGestures() {
+  const box = $('v-media'), touches = new Map();
+  let mode = null, start = null, pinch = null, lastTap = null;
+  const center = e => { const r = box.getBoundingClientRect(); return { x: e.clientX - r.left - r.width / 2, y: e.clientY - r.top - r.height / 2 }; };
+  const pair = () => { const [a, b] = [...touches.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+  const isPhoto = () => current?.el?.tagName === 'IMG';
+  const begin = p => { start = { ...p, t: performance.now(), zx: zoom.x, zy: zoom.y }; };
+
+  box.addEventListener('pointerdown', e => {
+    if (!current || e.button) return;
+    // A parte de baixo do vídeo é dos controles: arrastar ali muda o tempo do vídeo.
+    if (!touches.size && current.el?.tagName === 'VIDEO' && box.getBoundingClientRect().bottom - e.clientY < 90) return;
+    if (touches.size >= 2) return;
+    touches.set(e.pointerId, center(e));
+    if (touches.size === 1) { mode = 'wait'; begin(center(e)); }
+    else if (isPhoto()) {
+      if (mode === 'swipe') place(0, true);
+      mode = 'pinch'; pinch = { ...pair(), k: zoom.k };
+      for (const id of touches.keys()) box.setPointerCapture(id);
+    }
+  });
+  box.addEventListener('pointermove', e => {
+    if (!touches.has(e.pointerId)) return;
+    const p = center(e); touches.set(e.pointerId, p);
+    if (mode === 'pinch' && touches.size === 2) {
+      const now = pair();
+      zoomAt(Math.min(MAX_ZOOM, Math.max(0.7, pinch.k * now.d / pinch.d)), pinch.x, pinch.y);
+      zoom.x += now.x - pinch.x; zoom.y += now.y - pinch.y;
+      pinch.x = now.x; pinch.y = now.y;
+      applyZoom();
+      return;
+    }
+    const dx = p.x - start.x, dy = p.y - start.y;
+    if (mode === 'wait' && Math.hypot(dx, dy) > 8) {
+      const side = Math.abs(dx) > Math.abs(dy);
+      if (zoom.k > 1) { // ampliada e já na borda: arrastar para fora passa a foto
+        const x = zoom.x; zoom.x += Math.sign(dx) * 2; clampZoom();
+        const stuck = Math.abs(zoom.x - x) < 1; zoom.x = x;
+        mode = side && stuck && items[at - Math.sign(dx)] ? 'swipe' : 'pan';
+      } else mode = side ? 'swipe' : 'none';
+      if (mode !== 'none') box.setPointerCapture(e.pointerId);
+    }
+    if (mode === 'pan') { zoom.x = start.zx + dx; zoom.y = start.zy + dy; clampZoom(); applyZoom(); }
+    if (mode === 'swipe') place(items[at - Math.sign(dx)] ? dx : dx * 0.3); // na ponta, a foto resiste
+  });
+  const end = e => {
+    if (!touches.has(e.pointerId)) return;
+    const p = e.type === 'pointerup' ? center(e) : touches.get(e.pointerId);
+    touches.delete(e.pointerId);
+    if (mode === 'pinch') {
+      const small = zoom.k < 1.05;
+      if (small) resetZoom(true); else { clampZoom(); applyZoom(true); }
+      lastTap = null;
+      const [rest] = touches.values(); // o dedo que ficou continua movendo a foto
+      if (rest) { mode = small ? 'none' : 'pan'; begin(rest); } else mode = null;
+      return;
+    }
+    if (touches.size) return;
+    const dx = p.x - start.x, ms = performance.now() - start.t, was = mode;
+    mode = null;
+    if (was === 'swipe') {
+      const next = at - Math.sign(dx), far = Math.abs(dx) > box.clientWidth * 0.25 || (Math.abs(dx) > 30 && Math.abs(dx) / ms > 0.4);
+      if (e.type === 'pointerup' && far && items[next]) show(next, true); else place(0, true);
+    } else if (was === 'wait' && e.type === 'pointerup' && isPhoto() && ms < 300) {
+      if (lastTap && performance.now() - lastTap.t < 320 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 40) {
+        lastTap = null;
+        if (zoom.k > 1) resetZoom(true); else { zoomAt(2.5, p.x, p.y); clampZoom(); applyZoom(true); }
+      } else lastTap = { ...p, t: performance.now() };
+    }
+  };
+  box.addEventListener('pointerup', end);
+  box.addEventListener('pointercancel', end);
+  box.addEventListener('dragstart', e => e.preventDefault());
+  addEventListener('resize', () => { if (current) { resetZoom(); place(); } });
+  addEventListener('keydown', e => {
+    if ($('viewer').hidden || current?.el?.tagName === 'VIDEO' && document.activeElement === current.el) return;
+    const next = at + (e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0);
+    if (next !== at && items[next]) show(next, true);
+  });
 }
 
 async function erase(ids) {
@@ -168,8 +320,9 @@ export function initGallery({ onOpen, onClose }) {
   $('g-select').onclick = () => setSelecting(!selecting);
   $('g-share').onclick = () => share([...selected.values()]);
   $('g-delete').onclick = () => erase([...selected.keys()]);
+  initGestures();
   $('v-close').onclick = closeView;
   $('v-more').onclick = () => showInfo($('v-info').hidden);
-  $('v-share').onclick = () => share([current.f]);
+  $('v-share').onclick = () => { if (current?.f) share([current.f]); };
   $('v-delete').onclick = async () => { if (await erase([current.m.id])) closeView(); };
 }

@@ -1,8 +1,8 @@
-import { Renderer, STYLES } from './render.js?v=17';
-import * as store from './store.js?v=17';
-import { readMovie } from './media.js?v=17';
-import { loadPortrait, portraitReady, personMask } from './portrait.js?v=17';
-import { initGallery, refreshThumb, toast } from './gallery.js?v=17';
+import { Renderer, STYLES } from './render.js?v=18';
+import * as store from './store.js?v=18';
+import { readMovie } from './media.js?v=18';
+import { loadPortrait, portraitReady, personMask } from './portrait.js?v=18';
+import { initGallery, refreshThumb, toast } from './gallery.js?v=18';
 
 const $ = id => document.getElementById(id);
 const app = $('app'), video = $('video'), frame = $('frame'), stage = $('stage');
@@ -232,7 +232,7 @@ function stopListening() {
 }
 async function listen(s) {
   try {
-    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=17'));
+    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=18'));
     await Promise.race([audioCtx.resume(), wait(1000)]);
     if (s !== stream || !s.getAudioTracks().length) return;
     stopListening();
