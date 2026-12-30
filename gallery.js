@@ -1,5 +1,5 @@
-import * as store from './store.js?v=12';
-import { readMovie } from './media.js?v=12';
+import * as store from './store.js?v=13';
+import { readMovie } from './media.js?v=13';
 const $ = id => document.getElementById(id);
 
 let toastTimer;

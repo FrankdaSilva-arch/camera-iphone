@@ -143,6 +143,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 #m-test { background: var(--panel); color: var(--accent); border-radius: 10px; width: 100%; margin-bottom: 8px; }
 #m-level { height: 12px; border-radius: 6px; background: var(--panel); overflow: hidden; margin-bottom: 8px; }
 #m-level i { display: block; height: 100%; background: var(--accent); transform-origin: left; transform: scaleX(0); }
+#m-status { white-space: pre-line; -webkit-user-select: text; user-select: text; }
 #m-status:empty { display: none; }
 #r-learn { background: var(--accent); color: #000; font-weight: 600; border-radius: 10px; width: 100%; }
 #r-forget { color: #ff7a70; width: 100%; margin-top: 8px; }
