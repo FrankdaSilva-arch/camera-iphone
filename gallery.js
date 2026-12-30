@@ -1,4 +1,5 @@
-import * as store from './store.js?v=8';
+import * as store from './store.js?v=9';
+import { readMovie } from './media.js?v=9';
 const $ = id => document.getElementById(id);
 
 let toastTimer;
@@ -82,7 +83,8 @@ function setSelecting(on) {
 const num = (n, d = 1) => n.toFixed(d).replace('.', ',');
 const MODES = { foto: 'Foto', retrato: 'Retrato', noite: 'Noite', video: 'Vídeo', cinema: 'Cinema', lapso: 'Time-lapse' };
 const LENSES = { principal: 'Traseira principal', ultra: 'Traseira ultra-angular', frontal: 'Frontal' };
-function details(m, f) {
+const bitrate = k => k >= 1000 ? `${num(k / 1000)} Mbps` : `${k} kbps`;
+function details(m, f, movie) {
   const d = new Date(m.date), i = m.info, isVideo = m.type.startsWith('video');
   const rows = [
     ['Data', d.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })],
@@ -92,6 +94,15 @@ function details(m, f) {
     ['Formato', m.type.includes('png') ? 'PNG (sem perdas)' : m.type.includes('jpeg') ? 'JPEG' : m.type.includes('webm') ? 'WebM' : 'MP4'],
   ];
   if (m.duration) rows.push(['Duração', m.duration]);
+  if (movie?.video) rows.push(['Vídeo', [movie.video.codec, movie.video.kbps && bitrate(movie.video.kbps)].filter(Boolean).join(' · ')]);
+  if (movie) {
+    const a = movie.audio;
+    rows.push(['Formato do áudio', a ? a.codec : 'Sem áudio']);
+    if (a) rows.push(['Qualidade do áudio', [
+      a.kbps && bitrate(a.kbps), a.rate && `${String(a.rate / 1000).replace('.', ',')} kHz`,
+      a.channels === 1 ? 'mono' : a.channels === 2 ? 'estéreo' : a.channels && `${a.channels} canais`,
+    ].filter(Boolean).join(' · ')]);
+  }
   if (i) {
     rows.push(['Modo', MODES[i.mode]], ['Câmera', LENSES[i.lens]], ['Zoom', `${String(i.zoom).replace('.', ',')}×`]);
     if (i.fps) rows.push(['Quadros', `${i.fps} fps`]);
@@ -121,7 +132,8 @@ async function view(m) {
   el.src = viewUrl;
   $('v-media').replaceChildren(el);
   $('v-meta').textContent = `${m.w} × ${m.h} · ${(f.size / 1048576).toFixed(1).replace('.', ',')} MB`;
-  details(m, f); showInfo(false);
+  const movie = m.type.includes('mp4') ? await readMovie(f).catch(() => null) : null;
+  details(m, f, movie); showInfo(false);
   $('viewer').hidden = false;
 }
 function closeView() {

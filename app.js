@@ -1,7 +1,7 @@
-import { Renderer, STYLES } from './render.js?v=8';
-import * as store from './store.js?v=8';
-import { loadPortrait, portraitReady, personMask } from './portrait.js?v=8';
-import { initGallery, refreshThumb, toast } from './gallery.js?v=8';
+import { Renderer, STYLES } from './render.js?v=9';
+import * as store from './store.js?v=9';
+import { loadPortrait, portraitReady, personMask } from './portrait.js?v=9';
+import { initGallery, refreshThumb, toast } from './gallery.js?v=9';
 
 const $ = id => document.getElementById(id);
 const app = $('app'), video = $('video'), frame = $('frame'), stage = $('stage');
@@ -128,7 +128,7 @@ function stopListening() {
 }
 async function listen(s) {
   try {
-    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=8'));
+    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=9'));
     await Promise.race([audioCtx.resume(), wait(1000)]);
     if (s !== stream || !s.getAudioTracks().length) return;
     stopListening();
@@ -506,16 +506,25 @@ async function buildLapse(r) {
     const paint = async b => { const i = await createImageBitmap(b); g.drawImage(i, 0, 0); i.close(); };
     await paint(r.frames[0]);
     const thumb = await thumbOf(c, r.w, r.h);
-    const mr = recorder(c.captureStream(30), 14e6);
-    mr.start();
-    const t0 = performance.now();
-    for (let i = 0; i < r.frames.length; i++) {
-      await paint(r.frames[i]);
-      msg.textContent = `Montando time-lapse ${Math.round(100 * (i + 1) / r.frames.length)}%`;
-      await wait(Math.max(0, t0 + (i + 1) * 1000 / 30 - performance.now()));
+    // Às vezes o gravador do aparelho não entrega nada; os quadros continuam aqui, então tenta de novo.
+    let blob = null;
+    for (let attempt = 1; attempt <= 4 && !blob?.size; attempt++) {
+      const mr = recorder(c.captureStream(30), 14e6);
+      const started = new Promise(ok => { mr.onstart = ok; });
+      mr.start();
+      await Promise.race([started, wait(1000)]);
+      const t0 = performance.now();
+      for (let i = 0; i < r.frames.length; i++) {
+        await paint(r.frames[i]);
+        msg.textContent = `Montando time-lapse ${Math.round(100 * (i + 1) / r.frames.length)}%`;
+        await wait(Math.max(0, t0 + (i + 1) * 1000 / 30 - performance.now()));
+      }
+      await wait(300 * attempt); // segura o último quadro para o gravador terminar
+      if (mr.state !== 'inactive') mr.stop();
+      blob = await mr.result;
+      if (!blob.size) console.warn(`time-lapse vazio, tentativa ${attempt}`);
     }
-    mr.stop();
-    const blob = await mr.result;
+    if (!blob.size) throw new Error('time-lapse vazio');
     await keep(blob, blob.type, r.w, r.h, thumb, { date: r.start, duration: clockText(r.frames.length / 30), info: r.info });
     toast('Time-lapse pronto');
   } finally { busy = false; msg.textContent = ''; msg.className = ''; }
