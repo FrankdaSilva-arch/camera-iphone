@@ -53,7 +53,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 #count { position: absolute; inset: 0; display: grid; place-items: center; font-size: 110px; font-weight: 200; pointer-events: none; text-shadow: 0 0 20px #0008; text-align: center; }
 #count.msg { font-size: 20px; font-weight: 600; }
 #clock { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); background: var(--rec); color: #000; font-weight: 700; padding: 2px 10px; border-radius: 6px; font-variant-numeric: tabular-nums; }
-#info { position: absolute; top: 12px; left: 12px; font-size: 12px; color: #fffc; text-shadow: 0 1px 3px #000; font-variant-numeric: tabular-nums; }
+#info { white-space: pre-line; position: absolute; top: 12px; left: 12px; font-size: 12px; color: #fffc; text-shadow: 0 1px 3px #000; font-variant-numeric: tabular-nums; }
 #hint { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 86%; padding: 6px 12px; border-radius: 8px; background: #000a; font-size: 14px; text-align: center; pointer-events: none; }
 #hint:empty { display: none; }
 #zooms { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); display: flex; }
@@ -137,6 +137,13 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 #settings .note { color: var(--muted); margin-top: 24px; }
 #r-status { background: var(--panel); border-radius: 10px; padding: 14px 16px; }
 #r-status.wait { color: var(--accent); }
+#m-list { display: grid; gap: 4px; padding: 4px; background: var(--panel); border-radius: 12px; margin-bottom: 8px; }
+#m-list button { border-radius: 9px; text-align: left; padding: 0 14px; overflow-wrap: anywhere; }
+#m-list [aria-pressed="true"] { background: var(--accent); color: #000; font-weight: 600; }
+#m-test { background: var(--panel); color: var(--accent); border-radius: 10px; width: 100%; margin-bottom: 8px; }
+#m-level { height: 12px; border-radius: 6px; background: var(--panel); overflow: hidden; margin-bottom: 8px; }
+#m-level i { display: block; height: 100%; background: var(--accent); transform-origin: left; transform: scaleX(0); }
+#m-status:empty { display: none; }
 #r-learn { background: var(--accent); color: #000; font-weight: 600; border-radius: 10px; width: 100%; }
 #r-forget { color: #ff7a70; width: 100%; margin-top: 8px; }
 #r-catch { position: absolute; opacity: 0; width: 1px; height: 1px; padding: 0; border: 0; pointer-events: none; font-size: 16px; }

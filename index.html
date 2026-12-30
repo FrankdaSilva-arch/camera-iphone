@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-180.png">
-<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
 <main id="app" data-mode="foto">
@@ -119,6 +119,11 @@
       <button data-audio="pcm">PCM linear</button>
     </div>
     <p id="a-status" role="status"></p>
+    <h3>Microfone</h3>
+    <div id="m-list" role="group" aria-label="Microfone"></div>
+    <button id="m-test">Testar microfone</button>
+    <div id="m-level" hidden><i></i></div>
+    <p id="m-status" role="status"></p>
     <h3>Filtro de voz</h3>
     <div class="seg" role="group" aria-label="Filtro de voz">
       <button data-voice="off">Desligado</button>
@@ -132,7 +137,7 @@
     <button id="r-forget" class="danger" hidden>Esquecer este botão</button>
     <input id="r-catch" inputmode="none" autocomplete="off" aria-hidden="true" tabindex="-1">
     <p class="note">O iPhone não informa às apps web quando o volume é apertado. Se o seu controle só muda o volume, procure nele outro botão ou a posição “Android”.</p>
-    <p class="note">Versão 11</p>
+    <p class="note">Versão 12</p>
   </div>
 </section>
 
@@ -165,6 +170,6 @@
 </section>
 
 <div id="toast" role="status"></div>
-<script type="module" src="app.js?v=11"></script>
+<script type="module" src="app.js?v=12"></script>
 </body>
 </html>

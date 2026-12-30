@@ -1,5 +1,5 @@
-import * as store from './store.js?v=11';
-import { readMovie } from './media.js?v=11';
+import * as store from './store.js?v=12';
+import { readMovie } from './media.js?v=12';
 const $ = id => document.getElementById(id);
 
 let toastTimer;
@@ -106,6 +106,7 @@ function details(m, f, movie) {
   }
   if (i) {
     rows.push(['Modo', MODES[i.mode]], ['Câmera', LENSES[i.lens]], ['Zoom', `${String(i.zoom).replace('.', ',')}×`]);
+    if (i.mic) rows.push(['Microfone', i.mic]);
     if (movie?.video?.fps && i.mode !== 'lapso') {
       const { fps, pause } = movie.video; // medido no arquivo: mostra se a gravação perdeu quadros
       rows.push(['Quadros gravados', `${num(fps)} por segundo`], ['Maior pausa', `${Math.round(pause)} ms${pause > 2500 / fps ? ' (houve travada)' : ' (sem travadas)'}`]);
