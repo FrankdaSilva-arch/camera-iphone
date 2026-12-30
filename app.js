@@ -1,8 +1,8 @@
-import { Renderer, STYLES } from './render.js?v=14';
-import * as store from './store.js?v=14';
-import { readMovie } from './media.js?v=14';
-import { loadPortrait, portraitReady, personMask } from './portrait.js?v=14';
-import { initGallery, refreshThumb, toast } from './gallery.js?v=14';
+import { Renderer, STYLES } from './render.js?v=15';
+import * as store from './store.js?v=15';
+import { readMovie } from './media.js?v=15';
+import { loadPortrait, portraitReady, personMask } from './portrait.js?v=15';
+import { initGallery, refreshThumb, toast } from './gallery.js?v=15';
 
 const $ = id => document.getElementById(id);
 const app = $('app'), video = $('video'), frame = $('frame'), stage = $('stage');
@@ -12,9 +12,10 @@ const even = n => Math.max(2, Math.round(n / 2) * 2);
 
 /* ---------- Estado ---------- */
 const saved = (() => { try { return JSON.parse(localStorage.camera || '{}'); } catch { return {}; } })();
-const S = { aspect: '4:3', res: '1080p', fps: 60, timer: 0, grid: false, style: 'padrao', blur: 0.6, remote: null, audio: 'aac', voice: false, codec: 'hevc', mic: null, micWay: null, ...saved,
+const S = { aspect: '4:3', res: '1080p', fps: 60, timer: 0, grid: false, style: 'padrao', blur: 0.6, remote: null, audio: 'aac', voice: 'off', codec: 'hevc', mic: null, micWay: null, ...saved,
   mode: 'foto', front: false, zoom: 1, ev: 0, flash: false, clap: false };
 if (!STYLES[S.style]) S.style = 'padrao';
+if (typeof S.voice === 'boolean') S.voice = S.voice ? 'on' : 'off'; // até a versão 14 só havia dois modos
 if (!saved.codec) S.fps = 60; // versão 11: quem já usava a app passa uma vez para 60 fps, mais fluido
 function persist() {
   const { aspect, res, fps, timer, grid, style, blur, remote, audio, voice, codec, mic, micWay } = S;
@@ -58,7 +59,7 @@ async function getStream(deviceId) {
     return navigator.mediaDevices.getUserMedia({ video: v });
   }
   let s;
-  try { s = await navigator.mediaDevices.getUserMedia({ video: v, audio: soundRules() }); }
+  try { s = await openMedia({ video: v, audio: soundRules() }); }
   catch (e) {
     s = await navigator.mediaDevices.getUserMedia({ video: v });
     toast('Sem acesso ao microfone: o vídeo sairá sem som.');
@@ -69,7 +70,11 @@ async function getStream(deviceId) {
 
 /* ---------- Microfone ---------- */
 // Com o filtro de voz o iOS deixa o som com cara de ligação telefônica; sem ele, vem o som natural do microfone.
-const soundRules = () => ({ echoCancellation: S.voice, noiseSuppression: S.voice, autoGainControl: S.voice });
+// Microfone externo: o Safari só capta por ele com o cancelamento de eco ligado; sem isso mostra o nome dele e grava o do iPhone.
+const soundRules = () => {
+  const full = S.voice === 'on';
+  return { echoCancellation: full || isExternal(wantedMic()?.label), noiseSuppression: full, autoGainControl: full };
+};
 const OWN_MIC = /iphone|ipad|built-?in|internal|intern[ao]|integrad|embutid|default|padrão|communications/i;
 const BLUETOOTH = /airpods|bluetooth|hands-?free/i; // só por escolha: o som do Bluetooth costuma ser pior
 let mics = [], micsSeen = '';
@@ -80,10 +85,17 @@ async function listMics() {
 const isExternal = label => !!label && !OWN_MIC.test(label);
 // A escolha da pessoa; no automático, um microfone externo ligado no iPhone vem antes do interno.
 const wantedMic = () => mics.find(m => m.label === S.mic) ?? mics.find(m => isExternal(m.label) && !BLUETOOTH.test(m.label));
-const usesMic = (t, m) => t.label === m.label || t.getSettings().deviceId === m.deviceId;
+const openedWithEcho = new WeakMap(); // faixa -> foi pedida com cancelamento de eco?
+const usesMic = (t, m) => (t.label === m.label || t.getSettings().deviceId === m.deviceId)
+  && !(isExternal(m.label) && openedWithEcho.get(t) === false);
+async function openMedia(c) {
+  const s = await navigator.mediaDevices.getUserMedia(c);
+  for (const t of s.getAudioTracks()) openedWithEcho.set(t, !!c.audio.echoCancellation);
+  return s;
+}
 // O Safari lista o microfone externo, mas entrega o do iPhone se ele for pedido com o som parado.
 // Com o som e a câmera já funcionando, a troca é aceita (visto no Safari 26.6 com um Lark M2).
-const openAudio = async audio => (await navigator.mediaDevices.getUserMedia({ audio })).getAudioTracks()[0];
+const openAudio = async audio => (await openMedia({ audio })).getAudioTracks()[0];
 const exactly = (id, rules = soundRules()) => openAudio({ ...rules, deviceId: { exact: id } });
 const session = type => { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch { /* sem suporte */ } };
 // now = microfone ligado neste momento. O que funcionar fica guardado em S.micWay.
@@ -94,7 +106,7 @@ const WAYS = {
     const first = await openAudio(soundRules());
     try { await wait(500); return await exactly(id); } finally { first.stop(); }
   },
-  filtro: id => exactly(id, { echoCancellation: !S.voice, noiseSuppression: !S.voice, autoGainControl: !S.voice }),
+  filtro: id => exactly(id, { echoCancellation: true, noiseSuppression: true, autoGainControl: true }),
   sessao: async id => { session('play-and-record'); await wait(300); return exactly(id); },
   repete: async id => {
     const first = await exactly(id);
@@ -128,7 +140,8 @@ async function useBestMic(s, valid) {
     const want = wantedMic(), now = s.getAudioTracks()[0];
     if (!valid() || !want || !now || (now.readyState === 'live' && usesMic(now, want)) || micRefused === want.label) return;
     if (!isExternal(want.label)) { await tryWay(s, 'troca', want.label, valid); return; }
-    const best = WAYS[S.micWay] ? S.micWay : 'troca';
+    // Som aberto sem cancelamento de eco: precisa fechar e abrir de novo para o iOS mudar de modo.
+    const best = openedWithEcho.get(now) === false ? 'reabre' : WAYS[S.micWay] ? S.micWay : 'troca';
     for (const way of [best, best === 'reabre' ? 'troca' : 'reabre', best]) {
       if ((await tryWay(s, way, want.label, valid)).ok || !valid()) return;
     }
@@ -137,6 +150,30 @@ async function useBestMic(s, valid) {
 }
 // Acerta o microfone com a câmera já na tela; a gravação espera terminar.
 let settling = null;
+
+// Filtro Natural: a app limpa o som ela mesma, de leve, em vez de usar o filtro de ligação do iPhone.
+let naturalModule = null;
+function wakeAudio() { // o iOS só libera o áudio da página a partir de um toque
+  audioCtx ??= new AudioContext();
+  if (audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
+}
+async function cleanSound(track) {
+  naturalModule ??= audioCtx.audioWorklet.addModule('natural.js?v=15').catch(e => { naturalModule = null; throw e; });
+  await Promise.race([naturalModule, wait(4000).then(() => { throw new Error('filtro não carregou'); })]);
+  await Promise.race([audioCtx.resume(), wait(1500)]);
+  if (audioCtx.state !== 'running') throw new Error('áudio da página bloqueado');
+  const src = audioCtx.createMediaStreamSource(new MediaStream([track])), out = audioCtx.createMediaStreamDestination();
+  const node = new AudioWorkletNode(audioCtx, 'natural', { outputChannelCount: [2] });
+  src.connect(node).connect(out);
+  const wake = () => { if (audioCtx.state !== 'running') audioCtx.resume().catch(() => {}); };
+  audioCtx.addEventListener('statechange', wake);
+  await wait(150); // o começo do vídeo já sai com som
+  return { track: out.stream.getAudioTracks()[0], node, stop() {
+    audioCtx.removeEventListener('statechange', wake);
+    src.disconnect(); node.disconnect(); out.stream.getTracks().forEach(t => t.stop());
+  } };
+}
+
 function settleMic(s) {
   const job = useBestMic(s, () => s === stream).finally(() => {
     if (settling === job) settling = null;
@@ -231,7 +268,7 @@ function stopListening() {
 }
 async function listen(s) {
   try {
-    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=14'));
+    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=15'));
     await Promise.race([audioCtx.resume(), wait(1000)]);
     if (s !== stream || !s.getAudioTracks().length) return;
     stopListening();
@@ -595,20 +632,28 @@ async function startVideo() {
   if (!ready || rec || starting) return;
   if (!MIME) { toast('Este navegador não grava vídeo.'); return; }
   if (S.mode === 'cinema' && !portraitReady()) { toast('O Cinema ainda não carregou.'); return; }
+  let clean = null;
   if (hasSound()) {
+    if (S.voice === 'natural') wakeAudio();
     starting = true;
     try {
       if (!settling) settleMic(stream); // confere se o microfone certo continua ligado
       await settling;
       await checking;
+      const mic = stream?.getAudioTracks()[0];
+      if (mic && S.voice === 'natural') {
+        clean = await cleanSound(mic).catch(e => { console.warn(e); toast('O filtro Natural não abriu: gravando sem ele.'); return null; });
+        if (mic !== stream?.getAudioTracks()[0]) { clean?.stop(); return; } // a câmera reabriu no meio
+      }
     } finally { starting = false; }
-    if (!ready || rec || !hasSound()) return;
+    if (!ready || rec || !hasSound()) { clean?.stop(); return; }
   }
   const vw = video.videoWidth, vh = video.videoHeight;
   // Sem estilo nem recorte grava direto da câmera; senão passa pelo canvas (até 1080p).
   const viaCanvas = processed() || digital() > 1.01 || !(caps.zoom?.max > 1);
-  const r = { kind: 'video', canvas: viaCanvas, w: vw, h: vh, start: Date.now() };
-  let src = stream, renderer = null;
+  const r = { kind: 'video', canvas: viaCanvas, w: vw, h: vh, start: Date.now(), clean };
+  const sound = clean ? [clean.track] : stream.getAudioTracks();
+  let src = clean ? new MediaStream([...stream.getVideoTracks(), ...sound]) : stream, renderer = null;
   try {
     if (viaCanvas) {
       const ratio = aspectValue(), k = Math.min(1, 1920 / Math.max(vw, vh)), c = cropRect(ratio, 1);
@@ -616,11 +661,11 @@ async function startVideo() {
       renderer = r.renderer = new Renderer(document.createElement('canvas'));
       renderer.draw(video, r.w, r.h, { crop: cropRect(r.w / r.h), look: look() });
       // Sem taxa fixa: cada quadro da câmera vira um quadro do vídeo, sem repetir nem pular.
-      src = new MediaStream([...renderer.canvas.captureStream().getVideoTracks(), ...stream.getAudioTracks()]);
+      src = new MediaStream([...renderer.canvas.captureStream().getVideoTracks(), ...sound]);
     }
     r.mr = startRecorder(src, r.w, r.h, movieFps());
     r.mr.onerror = () => endRecording();
-  } catch (e) { console.error(e); toast('Não foi possível iniciar a gravação.'); return; }
+  } catch (e) { console.error(e); clean?.stop(); toast('Não foi possível iniciar a gravação.'); return; }
   r.thumb = thumbOf(renderer?.canvas ?? video, r.w, r.h);
   begin(r);
 }
@@ -645,6 +690,7 @@ function startLapse() {
 
 function begin(r) {
   r.info = shotInfo();
+  if (r.kind === 'video' && r.info.mic) r.info.voice = S.voice === 'on' ? 'Do iPhone' : r.clean ? 'Natural' : 'Desligado';
   rec = r;
   // Mostra na tela o próprio quadro gravado, em vez de processar a imagem duas vezes.
   if (r.canvas && processed()) {
@@ -676,7 +722,7 @@ async function endRecording() {
       await keep(blob, blob.type, r.w, r.h, await r.thumb, { date: r.start, duration: clockText(secs), info: r.info });
     } else await buildLapse(r);
   } catch (e) { console.error(e); toast('O vídeo não pôde ser guardado.'); }
-  finally { r.renderer?.gl.getExtension('WEBGL_lose_context')?.loseContext(); }
+  finally { r.clean?.stop(); r.renderer?.gl.getExtension('WEBGL_lose_context')?.loseContext(); }
   if (micChanged) { micChanged = false; if (hasSound() && ready && !rec && !document.hidden) openCamera(); }
 }
 
@@ -878,9 +924,15 @@ document.querySelectorAll('[data-codec]').forEach(b => { b.onclick = () => { S.c
 document.querySelectorAll('[data-fps]').forEach(b => {
   b.onclick = () => { S.fps = Number(b.dataset.fps); persist(); ui(); videoUi(); if (S.mode === 'video') openCamera(); };
 });
+const VOICE = {
+  off: 'Som natural do microfone, com o ruído e o eco do lugar.',
+  natural: 'Reduz de leve o ruído constante (ventilador, ar-condicionado) e o eco, sem apertar a voz. Não apaga barulhos altos nem outras pessoas falando.',
+  on: 'Filtro do iPhone: é o que mais reduz ruído e eco, mas o som fica parecido com o de uma ligação.',
+};
 function audioUi() {
   document.querySelectorAll('[data-audio]').forEach(b => b.setAttribute('aria-pressed', b.dataset.audio === S.audio));
-  document.querySelectorAll('[data-voice]').forEach(b => b.setAttribute('aria-pressed', (b.dataset.voice === 'on') === S.voice));
+  document.querySelectorAll('[data-voice]').forEach(b => b.setAttribute('aria-pressed', b.dataset.voice === S.voice));
+  $('f-status').textContent = VOICE[S.voice];
   $('a-status').textContent = S.audio === 'aac' ? 'AAC em alta qualidade (até 256 kbps). Arquivo menor, abre em qualquer app.'
     : !LOSSLESS ? 'Este aparelho não grava PCM em vídeo pelo Safari. Os vídeos continuam em AAC de alta qualidade. Atualizar o iOS pode liberar.'
     : /alac/.test(LOSSLESS) ? 'Este aparelho não oferece PCM em vídeo. Será usado ALAC, também sem perdas: o som é idêntico ao PCM.'
@@ -888,7 +940,7 @@ function audioUi() {
 }
 document.querySelectorAll('[data-audio]').forEach(b => { b.onclick = () => { S.audio = b.dataset.audio; persist(); audioUi(); recheck(); }; });
 document.querySelectorAll('[data-voice]').forEach(b => {
-  b.onclick = () => { S.voice = b.dataset.voice === 'on'; persist(); audioUi(); stopMicTest(); if (hasSound()) openCamera(); };
+  b.onclick = () => { S.voice = b.dataset.voice; persist(); audioUi(); stopMicTest(); if (hasSound()) openCamera(); };
 });
 
 /* ---------- Configurações: escolher e testar o microfone ---------- */
@@ -912,19 +964,19 @@ function micUi() {
 function stopMicTest() {
   if (!micTest) return;
   clearInterval(micTest.timer); micTest.nodes?.forEach(n => n.disconnect());
+  micTest.clean?.stop();
   micTest.own?.getTracks().forEach(t => t.stop());
   micTest = null;
   $('m-level').hidden = true; $('m-test').textContent = 'Testar microfone'; $('m-status').textContent = '';
 }
 async function startMicTest() {
   const me = micTest = {};
-  audioCtx ??= new AudioContext(); // precisa nascer de um toque no iOS
-  audioCtx.resume();
+  wakeAudio();
   $('m-test').textContent = 'Parar teste'; $('m-status').textContent = 'Abrindo o microfone…';
   try {
     let s = stream;
     if (!hasSound() || !s?.getAudioTracks().length) {
-      s = await navigator.mediaDevices.getUserMedia({ audio: soundRules() });
+      s = await openMedia({ audio: soundRules() });
       if (micTest !== me) { s.getTracks().forEach(t => t.stop()); return; }
       me.own = s;
       await useBestMic(s, () => micTest === me);
@@ -934,7 +986,13 @@ async function startMicTest() {
     const want = wantedMic();
     if (want && isExternal(want.label) && !usesMic(s.getAudioTracks()[0], want) && !(await connectMic(me, s, want.label))) return;
     const track = s.getAudioTracks()[0], src = audioCtx.createMediaStreamSource(new MediaStream([track])), an = audioCtx.createAnalyser();
-    an.fftSize = 2048; src.connect(an);
+    an.fftSize = 2048;
+    if (S.voice === 'natural') { // a barra mostra o som já filtrado, como vai para o vídeo
+      const clean = await cleanSound(track).catch(() => null);
+      if (micTest !== me) { clean?.stop(); return; }
+      me.clean = clean;
+    }
+    (me.clean?.node ?? src).connect(an);
     me.nodes = [src, an];
     const data = new Float32Array(an.fftSize), name = track.label || 'microfone sem nome';
     const external = mics.some(m => isExternal(m.label));
@@ -946,7 +1004,7 @@ async function startMicTest() {
       peak = Math.max(peak, top); ticks++;
       $('m-level').firstElementChild.style.transform = `scaleX(${clamp(1 + Math.log10(top + 1e-6) / 2.5, 0, 1).toFixed(2)})`;
       $('m-status').textContent = track.readyState === 'ended' ? 'O microfone foi desligado. Pare e teste de novo.'
-        : `Em uso: ${name}. ` + (peak < 0.0005 && ticks > 20 ? 'Nenhum som está chegando. Confira se o microfone está ligado e sem mudo; se continuar, troque o Filtro de voz e teste de novo.'
+        : `Em uso: ${name}. ` + (peak < 0.0005 && ticks > 20 ? 'Nenhum som está chegando. Confira se o microfone está ligado e sem mudo; se continuar, mude o Filtro de voz e teste de novo.'
         : !isExternal(name) && !external ? 'O Safari não está mostrando nenhum microfone externo.'
         : !isExternal(name) && !OWN_MIC.test(S.mic ?? '') ? 'O Safari mostra um microfone externo, mas continua entregando o do iPhone. Tire e ligue o receptor, troque o Filtro de voz e teste de novo.'
         : !isExternal(name) ? 'Você escolheu o microfone do iPhone.'

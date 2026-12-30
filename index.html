@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-180.png">
-<link rel="stylesheet" href="style.css?v=14">
+<link rel="stylesheet" href="style.css?v=15">
 </head>
 <body>
 <main id="app" data-mode="foto">
@@ -127,9 +127,10 @@
     <h3>Filtro de voz</h3>
     <div class="seg" role="group" aria-label="Filtro de voz">
       <button data-voice="off">Desligado</button>
+      <button data-voice="natural">Natural</button>
       <button data-voice="on">Ligado</button>
     </div>
-    <p>Desligado, grava o som natural do microfone. Ligado, reduz eco e ruído, mas o som fica parecido com o de uma ligação.</p>
+    <p id="f-status" role="status"></p>
     <h2>Controle Bluetooth</h2>
     <p>Ensine à app qual botão do controle tira a foto. Em Vídeo e Time-lapse, ele inicia e para a gravação.</p>
     <p id="r-status" role="status"></p>
@@ -137,7 +138,7 @@
     <button id="r-forget" class="danger" hidden>Esquecer este botão</button>
     <input id="r-catch" inputmode="none" autocomplete="off" aria-hidden="true" tabindex="-1">
     <p class="note">O iPhone não informa às apps web quando o volume é apertado. Se o seu controle só muda o volume, procure nele outro botão ou a posição “Android”.</p>
-    <p class="note">Versão 14</p>
+    <p class="note">Versão 15</p>
   </div>
 </section>
 
@@ -170,6 +171,6 @@
 </section>
 
 <div id="toast" role="status"></div>
-<script type="module" src="app.js?v=14"></script>
+<script type="module" src="app.js?v=15"></script>
 </body>
 </html>
