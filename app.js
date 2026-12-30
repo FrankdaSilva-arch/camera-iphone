@@ -1,7 +1,8 @@
-import { Renderer, STYLES } from './render.js?v=10';
-import * as store from './store.js?v=10';
-import { loadPortrait, portraitReady, personMask } from './portrait.js?v=10';
-import { initGallery, refreshThumb, toast } from './gallery.js?v=10';
+import { Renderer, STYLES } from './render.js?v=11';
+import * as store from './store.js?v=11';
+import { readMovie } from './media.js?v=11';
+import { loadPortrait, portraitReady, personMask } from './portrait.js?v=11';
+import { initGallery, refreshThumb, toast } from './gallery.js?v=11';
 
 const $ = id => document.getElementById(id);
 const app = $('app'), video = $('video'), frame = $('frame'), stage = $('stage');
@@ -11,12 +12,13 @@ const even = n => Math.max(2, Math.round(n / 2) * 2);
 
 /* ---------- Estado ---------- */
 const saved = (() => { try { return JSON.parse(localStorage.camera || '{}'); } catch { return {}; } })();
-const S = { aspect: '4:3', res: '1080p', fps: 30, timer: 0, grid: false, style: 'padrao', blur: 0.6, remote: null, audio: 'aac', voice: false, ...saved,
+const S = { aspect: '4:3', res: '1080p', fps: 60, timer: 0, grid: false, style: 'padrao', blur: 0.6, remote: null, audio: 'aac', voice: false, codec: 'hevc', ...saved,
   mode: 'foto', front: false, zoom: 1, ev: 0, flash: false, clap: false };
 if (!STYLES[S.style]) S.style = 'padrao';
+if (!saved.codec) S.fps = 60; // versão 11: quem já usava a app passa uma vez para 60 fps, mais fluido
 function persist() {
-  const { aspect, res, fps, timer, grid, style, blur, remote, audio, voice } = S;
-  try { localStorage.camera = JSON.stringify({ aspect, res, fps, timer, grid, style, blur, remote, audio, voice }); } catch { /* sem armazenamento */ }
+  const { aspect, res, fps, timer, grid, style, blur, remote, audio, voice, codec } = S;
+  try { localStorage.camera = JSON.stringify({ aspect, res, fps, timer, grid, style, blur, remote, audio, voice, codec }); } catch { /* sem armazenamento */ }
 }
 const isMovie = () => S.mode === 'video' || S.mode === 'cinema' || S.mode === 'lapso';
 const hasSound = () => S.mode === 'video' || S.mode === 'cinema';
@@ -108,6 +110,7 @@ async function openCamera() {
     if (!canFlash()) S.flash = false;
     applyZoom(); syncTorch(); ui();
     if (S.clap && !isMovie()) listen(s);
+    if (hasSound()) checkCodec();
   } catch (e) {
     if (token !== openToken) return;
     showError(e.name === 'NotAllowedError'
@@ -130,7 +133,7 @@ function stopListening() {
 }
 async function listen(s) {
   try {
-    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=10'));
+    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=11'));
     await Promise.race([audioCtx.resume(), wait(1000)]);
     if (s !== stream || !s.getAudioTracks().length) return;
     stopListening();
@@ -273,7 +276,7 @@ async function preparePortrait() {
 
 function onFrame() {
   if (!ready || !video.videoWidth) return;
-  if (processed()) {
+  if (processed() && !(rec?.renderer?.canvas.isConnected)) {
     previewR ??= new Renderer($('preview'));
     const k = Math.min(devicePixelRatio || 1, 2);
     const w = even(frame.clientWidth * k), h = even(frame.clientHeight * k), opts = { crop: cropRect(), mirror: S.front, look: look() };
@@ -287,6 +290,7 @@ function onFrame() {
   }
   if (rec?.canvas) {
     const opts = { crop: cropRect(rec.w / rec.h), look: look() };
+    if (S.mode === 'cinema' && portraitReady() && rec.renderer.canvas.isConnected) stepFocus(updateMask(opts.crop));
     if (S.mode === 'cinema' && mask) drawCinema(rec.renderer, rec.w, rec.h, opts);
     else rec.renderer.draw(video, rec.w, rec.h, opts);
   }
@@ -414,33 +418,89 @@ async function torch(on) { try { await track?.applyConstraints({ advanced: [{ to
 function syncTorch() { if (!S.front && caps.torch && isMovie()) torch(S.flash); }
 
 /* ---------- Vídeo e time-lapse ---------- */
-const MIME = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4', 'video/webm'].find(t => window.MediaRecorder?.isTypeSupported(t));
 const clockText = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 async function wakeLock() { try { return await navigator.wakeLock?.request('screen'); } catch { return null; } }
 
-// Áudio sem perdas (Safari 18.4 ou mais novo): PCM linear ou, se só houver ele, ALAC.
-const LOSSLESS = [['PCM linear', 'pcm'], ['ALAC', 'alac']].map(([label, codec]) => ({
-  label, mime: ['avc1.640028', 'avc1.42E01E', 'avc1'].map(v => `video/mp4;codecs=${v},${codec}`).find(t => window.MediaRecorder?.isTypeSupported(t)),
-})).find(x => x.mime);
+// Formatos em ordem de preferência. O nível do codec acompanha a resolução e os quadros por segundo.
+const can = t => !!window.MediaRecorder?.isTypeSupported(t);
+const H264 = { hd: ['avc1.64002A', 'avc1.640028', 'avc1.42E01E', 'avc1'], uhd: ['avc1.640034', 'avc1.640033', 'avc1.640028', 'avc1'] };
+const HEVC = { hd: ['hvc1.1.6.L123.B0', 'hvc1.1.6.L153.B0', 'hvc1'], uhd: ['hvc1.1.6.L153.B0', 'hvc1.1.6.L123.B0', 'hvc1'] };
+const mp4 = (list, audio) => list.map(v => `video/mp4;codecs=${v}${audio ? `,${audio}` : ''}`).find(can);
+const lossless = list => mp4(list, 'pcm') ?? mp4(list, 'alac'); // PCM linear ou, se só houver ele, ALAC
+const isHevc = t => /hvc1|hev1/.test(t);
+const MIME = mp4(H264.hd, 'mp4a.40.2') ?? ['video/mp4', 'video/webm'].find(can);
+const HAS_HEVC = !!(mp4(HEVC.hd, 'mp4a.40.2') ?? mp4(HEVC.hd));
+const LOSSLESS = lossless(H264.hd) ?? lossless(HEVC.hd);
 
-function recorder(src, bits) {
-  const chunks = [], base = { mimeType: MIME, videoBitsPerSecond: bits };
-  if (src.getAudioTracks().length) base.audioBitsPerSecond = 256000;
-  let mr;
-  if (S.audio === 'pcm' && LOSSLESS && src.getAudioTracks().length) {
-    try { mr = new MediaRecorder(src, { mimeType: LOSSLESS.mime, videoBitsPerSecond: bits }); }
-    catch (e) { console.warn(e); toast(`${LOSSLESS.label} não funcionou: gravando em AAC.`); }
+// Alguns aparelhos dizem que gravam HEVC e entregam um arquivo vazio. Só é usado depois de uma gravação de teste.
+const tested = new Map(); // formato -> true (gravou HEVC de verdade) ou false
+let checking = null;
+function formats(sound, big) {
+  const size = big ? 'uhd' : 'hd', out = [];
+  for (const list of S.codec === 'hevc' ? [HEVC[size], H264[size]] : [H264[size]]) {
+    if (sound && S.audio === 'pcm') out.push(lossless(list));
+    out.push(mp4(list, sound ? 'mp4a.40.2' : ''));
   }
-  mr ??= new MediaRecorder(src, base);
-  mr.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-  mr.result = new Promise(ok => { mr.onstop = () => ok(new Blob(chunks, { type: mr.mimeType || MIME })); });
-  return mr;
+  return [...new Set([...out, MIME])].filter(t => t && tested.get(t) !== false);
+}
+const isBig = () => Math.max(video.videoWidth, video.videoHeight) > 1920;
+function checkCodec() {
+  const s = stream;
+  return checking ??= (async () => {
+    for (;;) {
+      const t = formats(!!s?.getAudioTracks().length, isBig())[0];
+      if (!t || !isHevc(t) || tested.has(t) || s !== stream || rec) break;
+      let ok = false;
+      try {
+        const mr = record(s, { mimeType: t, videoBitsPerSecond: 8e6 });
+        const failed = new Promise(r => { mr.onerror = r; });
+        mr.start();
+        await Promise.race([failed, wait(900)]);
+        if (mr.state !== 'inactive') mr.stop();
+        const blob = await Promise.race([mr.result, wait(3000)]);
+        ok = blob?.size > 0 && (await readMovie(blob))?.video?.codec === 'HEVC';
+      } catch (e) { console.warn(e); }
+      if (s !== stream) break; // a câmera fechou no meio: o teste não vale
+      tested.set(t, ok);
+    }
+  })().finally(() => {
+    checking = null; videoUi();
+    if (s !== stream && ready && hasSound()) checkCodec(); // a câmera reabriu durante o teste
+  });
 }
 
-function startVideo() {
-  if (!ready || rec) return;
+function record(src, options) {
+  const chunks = [], mr = new MediaRecorder(src, options);
+  mr.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  mr.result = new Promise(ok => { mr.onstop = () => ok(new Blob(chunks, { type: mr.mimeType || options.mimeType })); });
+  return mr;
+}
+// Cria e inicia o gravador no melhor formato que o aparelho aceitar.
+function startRecorder(src, w, h, fps, safe = false) {
+  const sound = src.getAudioTracks().length > 0, big = Math.max(w, h) > 1920;
+  const proven = [...tested].some(([t, ok]) => ok && isHevc(t));
+  const list = formats(sound, big).filter(t => !isHevc(t) || (!safe && (sound ? tested.get(t) : proven)));
+  let error;
+  for (const mimeType of list) {
+    // O HEVC precisa de menos dados para a mesma qualidade.
+    const o = { mimeType, videoBitsPerSecond: (big ? 45e6 : 14e6) * (fps > 30 ? 1.5 : 1) * (isHevc(mimeType) ? 0.65 : 1) };
+    if (sound && !/pcm|alac/.test(mimeType)) o.audioBitsPerSecond = 256000;
+    try { const mr = record(src, o); mr.format = mimeType; mr.start(); return mr; }
+    catch (e) { console.warn(e); error = e; tested.set(mimeType, false); }
+  }
+  throw error ?? new Error('nenhum formato de vídeo');
+}
+
+let starting = false;
+async function startVideo() {
+  if (!ready || rec || starting) return;
   if (!MIME) { toast('Este navegador não grava vídeo.'); return; }
   if (S.mode === 'cinema' && !portraitReady()) { toast('O Cinema ainda não carregou.'); return; }
+  if (checking) {
+    starting = true;
+    try { await checking; } finally { starting = false; }
+    if (!ready || rec || !hasSound()) return;
+  }
   const vw = video.videoWidth, vh = video.videoHeight;
   // Sem estilo nem recorte grava direto da câmera; senão passa pelo canvas (até 1080p).
   const viaCanvas = processed() || digital() > 1.01 || !(caps.zoom?.max > 1);
@@ -452,12 +512,11 @@ function startVideo() {
       r.w = even(c.pw * k); r.h = even(c.ph * k);
       renderer = r.renderer = new Renderer(document.createElement('canvas'));
       renderer.draw(video, r.w, r.h, { crop: cropRect(r.w / r.h), look: look() });
-      src = new MediaStream([...renderer.canvas.captureStream(movieFps()).getVideoTracks(), ...stream.getAudioTracks()]);
+      // Sem taxa fixa: cada quadro da câmera vira um quadro do vídeo, sem repetir nem pular.
+      src = new MediaStream([...renderer.canvas.captureStream().getVideoTracks(), ...stream.getAudioTracks()]);
     }
-    const big = Math.max(r.w, r.h) > 1920;
-    r.mr = recorder(src, (big ? 45e6 : 14e6) * (movieFps() > 30 ? 1.5 : 1));
+    r.mr = startRecorder(src, r.w, r.h, movieFps());
     r.mr.onerror = () => endRecording();
-    r.mr.start();
   } catch (e) { console.error(e); toast('Não foi possível iniciar a gravação.'); return; }
   r.thumb = thumbOf(renderer?.canvas ?? video, r.w, r.h);
   begin(r);
@@ -484,6 +543,12 @@ function startLapse() {
 function begin(r) {
   r.info = shotInfo();
   rec = r;
+  // Mostra na tela o próprio quadro gravado, em vez de processar a imagem duas vezes.
+  if (r.canvas && processed()) {
+    r.renderer.canvas.className = 'live';
+    r.renderer.canvas.style.transform = S.front ? 'scaleX(-1)' : '';
+    $('preview').after(r.renderer.canvas);
+  }
   app.classList.add('recording');
   $('clock').hidden = false; $('clock').textContent = '00:00';
   r.tick = setInterval(() => { $('clock').textContent = clockText((Date.now() - r.start) / 1000); }, 250);
@@ -496,6 +561,7 @@ async function endRecording() {
   if (!r) return;
   rec = null;
   clearInterval(r.tick); r.lock?.release();
+  r.renderer?.canvas.remove();
   app.classList.remove('recording'); $('clock').hidden = true;
   ui();
   const secs = (Date.now() - r.start) / 1000;
@@ -503,7 +569,7 @@ async function endRecording() {
     if (r.kind === 'video') {
       if (r.mr.state !== 'inactive') r.mr.stop();
       const blob = await r.mr.result;
-      if (!blob.size) throw new Error('vídeo vazio');
+      if (!blob.size) { tested.set(r.mr.format, false); throw new Error('vídeo vazio'); }
       await keep(blob, blob.type, r.w, r.h, await r.thumb, { date: r.start, duration: clockText(secs), info: r.info });
     } else await buildLapse(r);
   } catch (e) { console.error(e); toast('O vídeo não pôde ser guardado.'); }
@@ -523,9 +589,8 @@ async function buildLapse(r) {
     // Às vezes o gravador do aparelho não entrega nada; os quadros continuam aqui, então tenta de novo.
     let blob = null;
     for (let attempt = 1; attempt <= 4 && !blob?.size; attempt++) {
-      const mr = recorder(c.captureStream(30), 14e6);
+      const mr = startRecorder(c.captureStream(30), r.w, r.h, 30, attempt > 2);
       const started = new Promise(ok => { mr.onstart = ok; });
-      mr.start();
       await Promise.race([started, wait(1000)]);
       const t0 = performance.now();
       for (let i = 0; i < r.frames.length; i++) {
@@ -692,16 +757,32 @@ for (const type of ['keydown', 'keyup']) addEventListener(type, e => {
   pressShutter();
 }, true);
 
-/* ---------- Configurações: áudio dos vídeos ---------- */
+/* ---------- Configurações: vídeo e áudio ---------- */
+function videoUi() {
+  document.querySelectorAll('[data-codec]').forEach(b => b.setAttribute('aria-pressed', b.dataset.codec === S.codec));
+  document.querySelectorAll('[data-fps]').forEach(b => b.setAttribute('aria-pressed', Number(b.dataset.fps) === S.fps));
+  const hevc = [...tested].filter(([t]) => isHevc(t)), ok = hevc.filter(x => x[1]).map(x => x[0]);
+  $('c-status').textContent = S.codec === 'h264' ? 'H.264: arquivo maior, abre em qualquer aparelho.'
+    : !HAS_HEVC ? 'O Safari deste aparelho não grava em HEVC. Os vídeos continuam em H.264. Atualizar o iOS pode liberar.'
+    : ok.length ? 'HEVC funcionando neste aparelho: mesma qualidade com arquivo menor.'
+      + (S.audio === 'pcm' && LOSSLESS && !ok.some(t => /pcm|alac/.test(t)) && hevc.some(([t]) => !/pcm|alac/.test(t)) ? ' Com HEVC, o som sai em AAC; para PCM, escolha H.264.' : '')
+    : hevc.length ? 'O HEVC falhou no teste deste aparelho. Os vídeos saem em H.264.'
+    : 'A app faz um teste rápido do HEVC ao abrir o modo Vídeo ou Cinema. Se falhar, grava em H.264.';
+}
+const recheck = () => { videoUi(); if (hasSound() && ready) checkCodec(); };
+document.querySelectorAll('[data-codec]').forEach(b => { b.onclick = () => { S.codec = b.dataset.codec; persist(); recheck(); }; });
+document.querySelectorAll('[data-fps]').forEach(b => {
+  b.onclick = () => { S.fps = Number(b.dataset.fps); persist(); ui(); videoUi(); if (S.mode === 'video') openCamera(); };
+});
 function audioUi() {
   document.querySelectorAll('[data-audio]').forEach(b => b.setAttribute('aria-pressed', b.dataset.audio === S.audio));
   document.querySelectorAll('[data-voice]').forEach(b => b.setAttribute('aria-pressed', (b.dataset.voice === 'on') === S.voice));
   $('a-status').textContent = S.audio === 'aac' ? 'AAC em alta qualidade (até 256 kbps). Arquivo menor, abre em qualquer app.'
     : !LOSSLESS ? 'Este aparelho não grava PCM em vídeo pelo Safari. Os vídeos continuam em AAC de alta qualidade. Atualizar o iOS pode liberar.'
-    : LOSSLESS.label === 'ALAC' ? 'Este aparelho não oferece PCM em vídeo. Será usado ALAC, também sem perdas: o som é idêntico ao PCM.'
+    : /alac/.test(LOSSLESS) ? 'Este aparelho não oferece PCM em vídeo. Será usado ALAC, também sem perdas: o som é idêntico ao PCM.'
     : 'PCM linear, sem compressão. Arquivo maior; alguns apps podem não tocar o som.';
 }
-document.querySelectorAll('[data-audio]').forEach(b => { b.onclick = () => { S.audio = b.dataset.audio; persist(); audioUi(); }; });
+document.querySelectorAll('[data-audio]').forEach(b => { b.onclick = () => { S.audio = b.dataset.audio; persist(); audioUi(); recheck(); }; });
 document.querySelectorAll('[data-voice]').forEach(b => {
   b.onclick = () => { S.voice = b.dataset.voice === 'on'; persist(); audioUi(); if (hasSound()) openCamera(); };
 });
@@ -732,7 +813,7 @@ function endLearning(e) {
   S.remote = keyId(e); lastRemote = e.timeStamp;
   persist(); remoteUi();
 }
-$('open-settings').onclick = () => { if (rec || busy) return; remoteUi(); audioUi(); $('settings').hidden = false; };
+$('open-settings').onclick = () => { if (rec || busy) return; remoteUi(); audioUi(); videoUi(); $('settings').hidden = false; };
 $('s-close').onclick = () => { if (learning) stopLearning(); $('settings').hidden = true; };
 $('r-learn').onclick = () => { if (learning) { stopLearning(); remoteUi(); } else startLearning(); };
 $('r-forget').onclick = () => { S.remote = null; persist(); remoteUi(); };

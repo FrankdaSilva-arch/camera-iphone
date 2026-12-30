@@ -1,5 +1,5 @@
-import * as store from './store.js?v=10';
-import { readMovie } from './media.js?v=10';
+import * as store from './store.js?v=11';
+import { readMovie } from './media.js?v=11';
 const $ = id => document.getElementById(id);
 
 let toastTimer;
@@ -106,7 +106,11 @@ function details(m, f, movie) {
   }
   if (i) {
     rows.push(['Modo', MODES[i.mode]], ['Câmera', LENSES[i.lens]], ['Zoom', `${String(i.zoom).replace('.', ',')}×`]);
-    if (i.fps) rows.push(['Quadros', `${i.fps} fps`]);
+    if (movie?.video?.fps && i.mode !== 'lapso') {
+      const { fps, pause } = movie.video; // medido no arquivo: mostra se a gravação perdeu quadros
+      rows.push(['Quadros gravados', `${num(fps)} por segundo`], ['Maior pausa', `${Math.round(pause)} ms${pause > 2500 / fps ? ' (houve travada)' : ' (sem travadas)'}`]);
+    }
+    if (i.fps) rows.push(['Quadros da câmera', `${i.fps} fps`]);
     rows.push(['Estilo', i.style], ['Luz', `${i.ev > 0 ? '+' : ''}${num(i.ev)}`]);
     if (i.mode === 'retrato' || i.mode === 'cinema') rows.push(['Desfoque do fundo', i.blur ? `${Math.round(i.blur * 100)}%` : 'Não aplicado']);
     rows.push(['Flash', i.flash ? 'Ligado' : 'Desligado']);

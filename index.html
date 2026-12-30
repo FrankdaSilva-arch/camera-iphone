@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-180.png">
-<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
 <main id="app" data-mode="foto">
@@ -101,6 +101,18 @@
     <span></span>
   </header>
   <div class="body">
+    <h2>Vídeo</h2>
+    <div class="seg" role="group" aria-label="Formato do vídeo">
+      <button data-codec="hevc">HEVC (H.265)</button>
+      <button data-codec="h264">H.264</button>
+    </div>
+    <p id="c-status" role="status"></p>
+    <h3>Fluidez</h3>
+    <div class="seg" role="group" aria-label="Quadros por segundo">
+      <button data-fps="60">60 fps</button>
+      <button data-fps="30">30 fps</button>
+    </div>
+    <p>60 fps deixa o movimento mais fluido no modo Vídeo. Em lugar escuro, 30 fps capta mais luz. O Cinema grava em 30 fps.</p>
     <h2>Áudio dos vídeos</h2>
     <div class="seg" role="group" aria-label="Formato do áudio">
       <button data-audio="aac">AAC</button>
@@ -120,7 +132,7 @@
     <button id="r-forget" class="danger" hidden>Esquecer este botão</button>
     <input id="r-catch" inputmode="none" autocomplete="off" aria-hidden="true" tabindex="-1">
     <p class="note">O iPhone não informa às apps web quando o volume é apertado. Se o seu controle só muda o volume, procure nele outro botão ou a posição “Android”.</p>
-    <p class="note">Versão 10</p>
+    <p class="note">Versão 11</p>
   </div>
 </section>
 
@@ -153,6 +165,6 @@
 </section>
 
 <div id="toast" role="status"></div>
-<script type="module" src="app.js?v=10"></script>
+<script type="module" src="app.js?v=11"></script>
 </body>
 </html>

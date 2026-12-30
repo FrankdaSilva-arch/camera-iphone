@@ -29,7 +29,7 @@ function readTrack(v, trak) {
     kind: name(v, hdlr.at + 8), codec: CODECS[entry.type] ?? entry.type,
     scale: v.getUint32(mdhd.at + (long ? 20 : 12)),
     units: long ? Number(v.getBigUint64(mdhd.at + 24)) : v.getUint32(mdhd.at + 16),
-    bytes: 0, defDur: 0, defSize: 0,
+    bytes: 0, defDur: 0, defSize: 0, durs: [], // durs: duração de cada quadro
   };
   if (t.kind === 'soun') {
     const e = entry.at;
@@ -45,6 +45,11 @@ function readTrack(v, trak) {
   const fixed = v.getUint32(stsz.at + 4), count = v.getUint32(stsz.at + 8);
   if (fixed) t.bytes = fixed * count;
   else for (let i = 0; i < count; i++) t.bytes += v.getUint32(stsz.at + 12 + i * 4);
+  const stts = t.kind === 'vide' && inside(v, stbl, 'stts');
+  if (stts) for (let i = 0, n = v.getUint32(stts.at + 4); i < n; i++) {
+    const p = stts.at + 8 + i * 8, d = v.getUint32(p + 4);
+    for (let k = v.getUint32(p); k > 0; k--) t.durs.push(d);
+  }
   return t;
 }
 
@@ -63,7 +68,10 @@ function addFragment(v, moof, tracks) {
       const f = v.getUint32(trun.at) & 0xffffff, n = v.getUint32(trun.at + 4);
       let q = trun.at + 8 + (f & 1 ? 4 : 0) + (f & 4 ? 4 : 0);
       for (let i = 0; i < n; i++) {
-        if (f & 0x100) { t.fragUnits += v.getUint32(q); q += 4; } else t.fragUnits += dur;
+        const d = f & 0x100 ? v.getUint32(q) : dur;
+        if (f & 0x100) q += 4;
+        t.fragUnits += d;
+        if (t.kind === 'vide') t.durs.push(d);
         if (f & 0x200) { t.bytes += v.getUint32(q); q += 4; } else t.bytes += size;
         if (f & 0x400) q += 4;
         if (f & 0x800) q += 4;
@@ -99,7 +107,10 @@ export async function readMovie(blob) {
   const info = t => {
     if (!t) return null;
     const secs = (t.fragUnits || t.units) / t.scale;
-    return { codec: t.codec, rate: t.rate, channels: t.channels, bits: t.bits,
+    const durs = t.durs.slice(0, -1); // a duração do último quadro costuma ser só um acerto do fim
+    const sum = durs.reduce((a, b) => a + b, 0);
+    return { fps: sum ? durs.length * t.scale / sum : 0, pause: durs.reduce((a, b) => Math.max(a, b), 0) * 1000 / t.scale,
+      codec: t.codec, rate: t.rate, channels: t.channels, bits: t.bits,
       kbps: t.pcm ? Math.round(t.rate * t.channels * t.bits / 1000) : secs > 0 ? Math.round(t.bytes * 8 / secs / 1000) : 0 };
   };
   return { video: info(tracks.find(t => t.kind === 'vide')), audio: info(tracks.find(t => t.kind === 'soun')) };
