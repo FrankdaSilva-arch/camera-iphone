@@ -1,5 +1,6 @@
 // Lê do próprio MP4 os dados reais de vídeo e áudio (codec, frequência, canais e taxa medida).
-const CODECS = { avc1: 'H.264', avc3: 'H.264', hvc1: 'HEVC', hev1: 'HEVC', av01: 'AV1', vp09: 'VP9', mp4a: 'AAC', Opus: 'Opus', alac: 'Apple Lossless' };
+const CODECS = { avc1: 'H.264', avc3: 'H.264', hvc1: 'HEVC', hev1: 'HEVC', av01: 'AV1', vp09: 'VP9', mp4a: 'AAC', Opus: 'Opus', alac: 'ALAC (sem perdas)' };
+const PCM = ['lpcm', 'ipcm', 'fpcm', 'sowt', 'twos', 'in24', 'in32', 'fl32', 'raw '];
 const name = (v, at) => String.fromCharCode(v.getUint8(at), v.getUint8(at + 1), v.getUint8(at + 2), v.getUint8(at + 3));
 
 // Caixas dentro de [from, to): { type, at (início do conteúdo), end }
@@ -30,7 +31,17 @@ function readTrack(v, trak) {
     units: long ? Number(v.getBigUint64(mdhd.at + 24)) : v.getUint32(mdhd.at + 16),
     bytes: 0, defDur: 0, defSize: 0,
   };
-  if (t.kind === 'soun') { t.channels = v.getUint16(entry.at + 16); t.rate = v.getUint16(entry.at + 24); }
+  if (t.kind === 'soun') {
+    const e = entry.at;
+    if (v.getUint16(e + 8) === 2) { // descrição de som QuickTime versão 2
+      t.rate = v.getFloat64(e + 32); t.channels = v.getUint32(e + 40); t.bits = v.getUint32(e + 48);
+    } else { t.channels = v.getUint16(e + 16); t.bits = v.getUint16(e + 18); t.rate = v.getUint16(e + 24); }
+    t.pcm = PCM.includes(entry.type);
+    if (t.pcm) t.codec = 'PCM linear (sem perdas)';
+    if (entry.type === 'in24') t.bits = 24;
+    if (entry.type === 'in32' || entry.type === 'fl32') t.bits = 32;
+    if (!t.pcm && entry.type !== 'alac') t.bits = 0; // só faz sentido nos formatos sem perdas
+  }
   const fixed = v.getUint32(stsz.at + 4), count = v.getUint32(stsz.at + 8);
   if (fixed) t.bytes = fixed * count;
   else for (let i = 0; i < count; i++) t.bytes += v.getUint32(stsz.at + 12 + i * 4);
@@ -88,7 +99,8 @@ export async function readMovie(blob) {
   const info = t => {
     if (!t) return null;
     const secs = (t.fragUnits || t.units) / t.scale;
-    return { codec: t.codec, rate: t.rate, channels: t.channels, kbps: secs > 0 ? Math.round(t.bytes * 8 / secs / 1000) : 0 };
+    return { codec: t.codec, rate: t.rate, channels: t.channels, bits: t.bits,
+      kbps: t.pcm ? Math.round(t.rate * t.channels * t.bits / 1000) : secs > 0 ? Math.round(t.bytes * 8 / secs / 1000) : 0 };
   };
   return { video: info(tracks.find(t => t.kind === 'vide')), audio: info(tracks.find(t => t.kind === 'soun')) };
 }

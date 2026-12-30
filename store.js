@@ -28,7 +28,7 @@ export const remove = ids => tx('readwrite', (m, f) => { for (const id of ids) {
 const two = n => String(n).padStart(2, '0');
 export function fileName(meta) {
   const d = new Date(meta.date);
-  const ext = meta.type.includes('png') ? 'png' : meta.type.includes('jpeg') ? 'jpg' : meta.type.includes('webm') ? 'webm' : 'mp4';
+  const ext = meta.type.includes('png') ? 'png' : meta.type.includes('jpeg') ? 'jpg' : meta.type.includes('webm') ? 'webm' : meta.type.includes('quicktime') ? 'mov' : 'mp4';
   return `CAM_${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}_${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}_${two(Math.floor(d.getMilliseconds() / 10))}.${ext}`;
 }
 

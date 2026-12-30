@@ -1,7 +1,7 @@
-import { Renderer, STYLES } from './render.js?v=9';
-import * as store from './store.js?v=9';
-import { loadPortrait, portraitReady, personMask } from './portrait.js?v=9';
-import { initGallery, refreshThumb, toast } from './gallery.js?v=9';
+import { Renderer, STYLES } from './render.js?v=10';
+import * as store from './store.js?v=10';
+import { loadPortrait, portraitReady, personMask } from './portrait.js?v=10';
+import { initGallery, refreshThumb, toast } from './gallery.js?v=10';
 
 const $ = id => document.getElementById(id);
 const app = $('app'), video = $('video'), frame = $('frame'), stage = $('stage');
@@ -11,12 +11,12 @@ const even = n => Math.max(2, Math.round(n / 2) * 2);
 
 /* ---------- Estado ---------- */
 const saved = (() => { try { return JSON.parse(localStorage.camera || '{}'); } catch { return {}; } })();
-const S = { aspect: '4:3', res: '1080p', fps: 30, timer: 0, grid: false, style: 'padrao', blur: 0.6, remote: null, ...saved,
+const S = { aspect: '4:3', res: '1080p', fps: 30, timer: 0, grid: false, style: 'padrao', blur: 0.6, remote: null, audio: 'aac', voice: false, ...saved,
   mode: 'foto', front: false, zoom: 1, ev: 0, flash: false, clap: false };
 if (!STYLES[S.style]) S.style = 'padrao';
 function persist() {
-  const { aspect, res, fps, timer, grid, style, blur, remote } = S;
-  try { localStorage.camera = JSON.stringify({ aspect, res, fps, timer, grid, style, blur, remote }); } catch { /* sem armazenamento */ }
+  const { aspect, res, fps, timer, grid, style, blur, remote, audio, voice } = S;
+  try { localStorage.camera = JSON.stringify({ aspect, res, fps, timer, grid, style, blur, remote, audio, voice }); } catch { /* sem armazenamento */ }
 }
 const isMovie = () => S.mode === 'video' || S.mode === 'cinema' || S.mode === 'lapso';
 const hasSound = () => S.mode === 'video' || S.mode === 'cinema';
@@ -55,7 +55,9 @@ async function getStream(deviceId) {
     }
     return navigator.mediaDevices.getUserMedia({ video: v });
   }
-  try { return await navigator.mediaDevices.getUserMedia({ video: v, audio: true }); }
+  // Com o filtro de voz o iOS deixa o som com cara de ligação telefônica; sem ele, vem o som natural do microfone.
+  const sound = { echoCancellation: S.voice, noiseSuppression: S.voice, autoGainControl: S.voice };
+  try { return await navigator.mediaDevices.getUserMedia({ video: v, audio: sound }); }
   catch (e) {
     const s = await navigator.mediaDevices.getUserMedia({ video: v });
     toast('Sem acesso ao microfone: o vídeo sairá sem som.');
@@ -128,7 +130,7 @@ function stopListening() {
 }
 async function listen(s) {
   try {
-    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=9'));
+    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=10'));
     await Promise.race([audioCtx.resume(), wait(1000)]);
     if (s !== stream || !s.getAudioTracks().length) return;
     stopListening();
@@ -416,8 +418,20 @@ const MIME = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4', 'video/webm
 const clockText = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 async function wakeLock() { try { return await navigator.wakeLock?.request('screen'); } catch { return null; } }
 
+// Áudio sem perdas (Safari 18.4 ou mais novo): PCM linear ou, se só houver ele, ALAC.
+const LOSSLESS = [['PCM linear', 'pcm'], ['ALAC', 'alac']].map(([label, codec]) => ({
+  label, mime: ['avc1.640028', 'avc1.42E01E', 'avc1'].map(v => `video/mp4;codecs=${v},${codec}`).find(t => window.MediaRecorder?.isTypeSupported(t)),
+})).find(x => x.mime);
+
 function recorder(src, bits) {
-  const chunks = [], mr = new MediaRecorder(src, { mimeType: MIME, videoBitsPerSecond: bits });
+  const chunks = [], base = { mimeType: MIME, videoBitsPerSecond: bits };
+  if (src.getAudioTracks().length) base.audioBitsPerSecond = 256000;
+  let mr;
+  if (S.audio === 'pcm' && LOSSLESS && src.getAudioTracks().length) {
+    try { mr = new MediaRecorder(src, { mimeType: LOSSLESS.mime, videoBitsPerSecond: bits }); }
+    catch (e) { console.warn(e); toast(`${LOSSLESS.label} não funcionou: gravando em AAC.`); }
+  }
+  mr ??= new MediaRecorder(src, base);
   mr.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
   mr.result = new Promise(ok => { mr.onstop = () => ok(new Blob(chunks, { type: mr.mimeType || MIME })); });
   return mr;
@@ -678,6 +692,20 @@ for (const type of ['keydown', 'keyup']) addEventListener(type, e => {
   pressShutter();
 }, true);
 
+/* ---------- Configurações: áudio dos vídeos ---------- */
+function audioUi() {
+  document.querySelectorAll('[data-audio]').forEach(b => b.setAttribute('aria-pressed', b.dataset.audio === S.audio));
+  document.querySelectorAll('[data-voice]').forEach(b => b.setAttribute('aria-pressed', (b.dataset.voice === 'on') === S.voice));
+  $('a-status').textContent = S.audio === 'aac' ? 'AAC em alta qualidade (até 256 kbps). Arquivo menor, abre em qualquer app.'
+    : !LOSSLESS ? 'Este aparelho não grava PCM em vídeo pelo Safari. Os vídeos continuam em AAC de alta qualidade. Atualizar o iOS pode liberar.'
+    : LOSSLESS.label === 'ALAC' ? 'Este aparelho não oferece PCM em vídeo. Será usado ALAC, também sem perdas: o som é idêntico ao PCM.'
+    : 'PCM linear, sem compressão. Arquivo maior; alguns apps podem não tocar o som.';
+}
+document.querySelectorAll('[data-audio]').forEach(b => { b.onclick = () => { S.audio = b.dataset.audio; persist(); audioUi(); }; });
+document.querySelectorAll('[data-voice]').forEach(b => {
+  b.onclick = () => { S.voice = b.dataset.voice === 'on'; persist(); audioUi(); if (hasSound()) openCamera(); };
+});
+
 /* ---------- Configurações: aprender o botão do controle ---------- */
 let learning = null;
 const keyId = e => `${e.key}|${e.code}|${e.keyCode}`;
@@ -704,7 +732,7 @@ function endLearning(e) {
   S.remote = keyId(e); lastRemote = e.timeStamp;
   persist(); remoteUi();
 }
-$('open-settings').onclick = () => { if (rec || busy) return; remoteUi(); $('settings').hidden = false; };
+$('open-settings').onclick = () => { if (rec || busy) return; remoteUi(); audioUi(); $('settings').hidden = false; };
 $('s-close').onclick = () => { if (learning) stopLearning(); $('settings').hidden = true; };
 $('r-learn').onclick = () => { if (learning) { stopLearning(); remoteUi(); } else startLearning(); };
 $('r-forget').onclick = () => { S.remote = null; persist(); remoteUi(); };

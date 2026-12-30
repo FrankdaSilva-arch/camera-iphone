@@ -1,5 +1,5 @@
-import * as store from './store.js?v=9';
-import { readMovie } from './media.js?v=9';
+import * as store from './store.js?v=10';
+import { readMovie } from './media.js?v=10';
 const $ = id => document.getElementById(id);
 
 let toastTimer;
@@ -91,7 +91,7 @@ function details(m, f, movie) {
     ['Hora', d.toLocaleTimeString('pt-BR')],
     ['Resolução', `${m.w} × ${m.h}${isVideo ? '' : ` (${num(m.w * m.h / 1e6)} MP)`}`],
     ['Tamanho', f.size < 1048576 ? `${Math.max(1, Math.round(f.size / 1024))} KB` : `${num(f.size / 1048576)} MB`],
-    ['Formato', m.type.includes('png') ? 'PNG (sem perdas)' : m.type.includes('jpeg') ? 'JPEG' : m.type.includes('webm') ? 'WebM' : 'MP4'],
+    ['Formato', m.type.includes('png') ? 'PNG (sem perdas)' : m.type.includes('jpeg') ? 'JPEG' : m.type.includes('webm') ? 'WebM' : m.type.includes('quicktime') ? 'MOV' : 'MP4'],
   ];
   if (m.duration) rows.push(['Duração', m.duration]);
   if (movie?.video) rows.push(['Vídeo', [movie.video.codec, movie.video.kbps && bitrate(movie.video.kbps)].filter(Boolean).join(' · ')]);
@@ -100,6 +100,7 @@ function details(m, f, movie) {
     rows.push(['Formato do áudio', a ? a.codec : 'Sem áudio']);
     if (a) rows.push(['Qualidade do áudio', [
       a.kbps && bitrate(a.kbps), a.rate && `${String(a.rate / 1000).replace('.', ',')} kHz`,
+      a.bits && `${a.bits} bits`,
       a.channels === 1 ? 'mono' : a.channels === 2 ? 'estéreo' : a.channels && `${a.channels} canais`,
     ].filter(Boolean).join(' · ')]);
   }
@@ -132,7 +133,7 @@ async function view(m) {
   el.src = viewUrl;
   $('v-media').replaceChildren(el);
   $('v-meta').textContent = `${m.w} × ${m.h} · ${(f.size / 1048576).toFixed(1).replace('.', ',')} MB`;
-  const movie = m.type.includes('mp4') ? await readMovie(f).catch(() => null) : null;
+  const movie = m.type.startsWith('video') && !m.type.includes('webm') ? await readMovie(f).catch(() => null) : null;
   details(m, f, movie); showInfo(false);
   $('viewer').hidden = false;
 }

@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-180.png">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 <main id="app" data-mode="foto">
@@ -101,6 +101,18 @@
     <span></span>
   </header>
   <div class="body">
+    <h2>Áudio dos vídeos</h2>
+    <div class="seg" role="group" aria-label="Formato do áudio">
+      <button data-audio="aac">AAC</button>
+      <button data-audio="pcm">PCM linear</button>
+    </div>
+    <p id="a-status" role="status"></p>
+    <h3>Filtro de voz</h3>
+    <div class="seg" role="group" aria-label="Filtro de voz">
+      <button data-voice="off">Desligado</button>
+      <button data-voice="on">Ligado</button>
+    </div>
+    <p>Desligado, grava o som natural do microfone. Ligado, reduz eco e ruído, mas o som fica parecido com o de uma ligação.</p>
     <h2>Controle Bluetooth</h2>
     <p>Ensine à app qual botão do controle tira a foto. Em Vídeo e Time-lapse, ele inicia e para a gravação.</p>
     <p id="r-status" role="status"></p>
@@ -108,7 +120,7 @@
     <button id="r-forget" class="danger" hidden>Esquecer este botão</button>
     <input id="r-catch" inputmode="none" autocomplete="off" aria-hidden="true" tabindex="-1">
     <p class="note">O iPhone não informa às apps web quando o volume é apertado. Se o seu controle só muda o volume, procure nele outro botão ou a posição “Android”.</p>
-    <p class="note">Versão 9</p>
+    <p class="note">Versão 10</p>
   </div>
 </section>
 
@@ -141,6 +153,6 @@
 </section>
 
 <div id="toast" role="status"></div>
-<script type="module" src="app.js?v=9"></script>
+<script type="module" src="app.js?v=10"></script>
 </body>
 </html>
