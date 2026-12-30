@@ -1,8 +1,8 @@
-import { Renderer, STYLES } from './render.js?v=19';
-import * as store from './store.js?v=19';
-import { readMovie } from './media.js?v=19';
-import { loadPortrait, portraitReady, personMask, loadFine, fineReady, fineMask } from './portrait.js?v=19';
-import { initGallery, refreshThumb, toast } from './gallery.js?v=19';
+import { Renderer, STYLES } from './render.js?v=20';
+import * as store from './store.js?v=20';
+import { readMovie } from './media.js?v=20';
+import { loadPortrait, portraitReady, personMask, loadFine, fineReady, fineMask } from './portrait.js?v=20';
+import { initGallery, refreshThumb, toast } from './gallery.js?v=20';
 
 const $ = id => document.getElementById(id);
 const app = $('app'), video = $('video'), frame = $('frame'), stage = $('stage');
@@ -232,14 +232,14 @@ function stopListening() {
 }
 async function listen(s) {
   try {
-    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=19'));
+    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=20'));
     await Promise.race([audioCtx.resume(), wait(1000)]);
     if (s !== stream || !s.getAudioTracks().length) return;
     stopListening();
     const src = audioCtx.createMediaStreamSource(s), node = new AudioWorkletNode(audioCtx, 'clap');
     const mute = audioCtx.createGain(); mute.gain.value = 0; // mantém a análise ativa sem tocar nada
     src.connect(node).connect(mute).connect(audioCtx.destination);
-    node.port.onmessage = () => { if (s === stream && S.clap && !busy && !rec) takePhoto(2); };
+    node.port.onmessage = () => { if (s === stream && S.clap && !busy && !rec && performance.now() - snapAt > 1000) takePhoto(2); };
     clapNodes = [src, node, mute];
   } catch (e) {
     console.error(e); clapModule = null; S.clap = false; ui();
@@ -255,6 +255,46 @@ function toggleClap() {
 }
 // Depois de uma ligação ou de sair da app, o iOS pausa o áudio até um novo toque.
 addEventListener('pointerup', () => { if (S.clap && audioCtx?.state !== 'running') audioCtx?.resume(); });
+
+/* ---------- Som da foto ---------- */
+// Contexto de áudio próprio, que só existe nos modos de foto: ao ir para vídeo ele é fechado e não encosta no som gravado.
+let snapCtx = null, snapSound = null, snapAt = -Infinity;
+function readySnap() { // o iOS só libera som depois de um toque
+  if (isMovie()) return;
+  try {
+    snapCtx ??= new AudioContext();
+    if (snapCtx.state !== 'running') snapCtx.resume().catch(() => {});
+  } catch { snapCtx = null; }
+}
+function closeSnap() { snapCtx?.close().catch(() => {}); snapCtx = snapSound = null; }
+// Dois estalos curtos, como a cortina de uma câmera abrindo e fechando.
+function snapBuffer(ctx) {
+  const rate = ctx.sampleRate, b = ctx.createBuffer(1, Math.round(rate * 0.16), rate), d = b.getChannelData(0);
+  for (const [at, level, fall, tone] of [[0, 0.8, 0.007, 1900], [0.062, 1, 0.012, 1300]]) {
+    let low = 0;
+    for (let i = 0, o = Math.round(at * rate); o < d.length; i++, o++) {
+      const t = i / rate, n = Math.random() * 2 - 1;
+      low += (n - low) * 0.45; // tira o chiado mais agudo
+      d[o] += level * Math.min(1, t / 0.0006) * (low * Math.exp(-t / fall) + 0.35 * Math.sin(2 * Math.PI * tone * t) * Math.exp(-t / (fall * 0.7)));
+    }
+  }
+  const top = d.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  for (let i = 0; i < d.length; i++) d[i] *= 0.7 / top * Math.min(1, (d.length - i) / (rate * 0.02));
+  return b;
+}
+async function snap() {
+  const ctx = snapCtx;
+  if (!ctx) return;
+  try {
+    if (ctx.state !== 'running') await Promise.race([ctx.resume(), wait(250)]);
+    if (ctx !== snapCtx || ctx.state !== 'running') return; // sem som é melhor que som atrasado
+    const src = ctx.createBufferSource();
+    src.buffer = snapSound ??= snapBuffer(ctx);
+    src.connect(ctx.destination); src.start();
+    snapAt = performance.now();
+  } catch (e) { console.warn(e); } // a foto nunca depende do som
+}
+for (const type of ['pointerup', 'keydown']) addEventListener(type, readySnap, true);
 
 /* ---------- Zoom ---------- */
 const lensZoom = () => usingUltra ? S.zoom * 2 : S.zoom;
@@ -445,12 +485,13 @@ async function shoot() {
     const k = Math.min(1, 3264 / Math.max(w, h)); // limite de memória gráfica
     w = even(w * k); h = even(h * k);
     const msg = $('count'); msg.className = 'msg'; msg.textContent = 'Não mexa o iPhone';
-    try { await r.stack(video, w, h, c, { ...look(), ev: S.ev + 0.6, gamma: 0.88 }, 14, nextFrame); }
+    try { await r.stack(video, w, h, c, { ...look(), ev: S.ev + 0.6, gamma: 0.88 }, 14, nextFrame); snap(); }
     finally { msg.textContent = ''; msg.className = ''; }
   } else if (S.mode === 'retrato') {
     // Congela o quadro para a máscara e a foto serem do mesmo instante.
     const still = document.createElement('canvas'); still.width = w; still.height = h;
     still.getContext('2d').drawImage(video, c.x * video.videoWidth, c.y * video.videoHeight, c.pw, c.ph, 0, 0, w, h);
+    snap();
     const all = { x: 0, y: 0, w: 1, h: 1 }, m = personMask(still, w, h, all);
     if (m.cover > PERSON) {
       let best = null;
@@ -469,6 +510,7 @@ async function shoot() {
     still.width = still.height = 1; // devolve a memória logo
   } else {
     r.draw(video, w, h, { crop: c, look: look() });
+    snap();
   }
   if (!info.cut || info.cut === 'Rápido') blink();
   const thumb = thumbOf(r.canvas, w, h);
@@ -810,6 +852,7 @@ function setMode(m) {
   if (isMovie()) torch(false);
   if (m === 'cinema') { resetFocus(); toast('Toque na imagem para trocar o foco'); }
   S.mode = m; S.flash = false; S.zoom = Math.min(S.zoom, maxZoom());
+  if (isMovie()) closeSnap(); else readySnap();
   ui(); openCamera();
 }
 const change = (fn, reopen) => () => { if (rec || busy) return; fn(); persist(); ui(); if (reopen) openCamera(); };
