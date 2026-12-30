@@ -1,5 +1,5 @@
-import * as store from './store.js?v=16';
-import { readMovie } from './media.js?v=16';
+import * as store from './store.js?v=17';
+import { readMovie } from './media.js?v=17';
 const $ = id => document.getElementById(id);
 
 let toastTimer;
@@ -110,6 +110,11 @@ function details(m, f, movie) {
     if (movie?.video?.fps && i.mode !== 'lapso') {
       const { fps, pause } = movie.video; // medido no arquivo: mostra se a gravação perdeu quadros
       rows.push(['Quadros gravados', `${num(fps)} por segundo`], ['Maior pausa', `${Math.round(pause)} ms${pause > 2500 / fps ? ' (houve travada)' : ' (sem travadas)'}`]);
+    }
+    if (movie?.video && movie.audio && i.mode !== 'lapso') {
+      const { video: v, audio: a } = movie, end = a.secs - v.lastAt; // imagem mais curta que o som = fim travado
+      rows.push(['Imagem e som', `${num(v.lastAt)} s e ${num(a.secs)} s${end > 1 ? ` (a imagem para ${num(end)} s antes)` : ' (juntos até o fim)'}`]);
+      if (i.idle) rows.push(['Câmera parada', `${num(i.idle)} s antes do fim da gravação`]);
     }
     if (i.fps) rows.push(['Quadros da câmera', `${i.fps} fps`]);
     rows.push(['Estilo', i.style], ['Luz', `${i.ev > 0 ? '+' : ''}${num(i.ev)}`]);

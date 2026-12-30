@@ -110,6 +110,7 @@ export async function readMovie(blob) {
     const durs = t.durs.slice(0, -1); // a duração do último quadro costuma ser só um acerto do fim
     const sum = durs.reduce((a, b) => a + b, 0);
     return { fps: sum ? durs.length * t.scale / sum : 0, pause: durs.reduce((a, b) => Math.max(a, b), 0) * 1000 / t.scale,
+      secs, lastAt: sum / t.scale, // lastAt: momento do último quadro
       codec: t.codec, rate: t.rate, channels: t.channels, bits: t.bits,
       kbps: t.pcm ? Math.round(t.rate * t.channels * t.bits / 1000) : secs > 0 ? Math.round(t.bytes * 8 / secs / 1000) : 0 };
   };

@@ -1,8 +1,8 @@
-import { Renderer, STYLES } from './render.js?v=16';
-import * as store from './store.js?v=16';
-import { readMovie } from './media.js?v=16';
-import { loadPortrait, portraitReady, personMask } from './portrait.js?v=16';
-import { initGallery, refreshThumb, toast } from './gallery.js?v=16';
+import { Renderer, STYLES } from './render.js?v=17';
+import * as store from './store.js?v=17';
+import { readMovie } from './media.js?v=17';
+import { loadPortrait, portraitReady, personMask } from './portrait.js?v=17';
+import { initGallery, refreshThumb, toast } from './gallery.js?v=17';
 
 const $ = id => document.getElementById(id);
 const app = $('app'), video = $('video'), frame = $('frame'), stage = $('stage');
@@ -232,7 +232,7 @@ function stopListening() {
 }
 async function listen(s) {
   try {
-    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=16'));
+    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=17'));
     await Promise.race([audioCtx.resume(), wait(1000)]);
     if (s !== stream || !s.getAudioTracks().length) return;
     stopListening();
@@ -373,7 +373,9 @@ async function preparePortrait() {
   }
 }
 
+let lastFrameAt = 0; // último quadro que a câmera entregou
 function onFrame() {
+  lastFrameAt = performance.now();
   if (!ready || !video.videoWidth) return;
   if (processed() && !(rec?.renderer?.canvas.isConnected)) {
     previewR ??= new Renderer($('preview'));
@@ -585,7 +587,7 @@ function startRecorder(src, w, h, fps, safe = false) {
     // O HEVC precisa de menos dados para a mesma qualidade.
     const o = { mimeType, videoBitsPerSecond: (big ? 45e6 : 14e6) * (fps > 30 ? 1.5 : 1) * (isHevc(mimeType) ? 0.65 : 1) };
     if (sound && !/pcm|alac/.test(mimeType)) o.audioBitsPerSecond = 256000;
-    try { const mr = record(src, o); mr.format = mimeType; mr.start(); return mr; }
+    try { const mr = record(src, o); mr.format = mimeType; mr.start(1000); return mr; } // em partes de 1 s: o Safari pode perder o fim de um vídeo longo guardado de uma vez só
     catch (e) { console.warn(e); error = e; tested.set(mimeType, false); }
   }
   throw error ?? new Error('nenhum formato de vídeo');
@@ -660,6 +662,11 @@ function begin(r) {
   ui();
 }
 
+// Segundos de som depois do último quadro de imagem.
+async function frozenEnd(blob) {
+  const m = blob.type.includes('mp4') ? await readMovie(blob) : null;
+  return m?.video && m.audio ? m.audio.secs - m.video.lastAt : 0;
+}
 async function endRecording() {
   const r = rec;
   if (!r) return;
@@ -668,13 +675,16 @@ async function endRecording() {
   r.renderer?.canvas.remove();
   app.classList.remove('recording'); $('clock').hidden = true;
   ui();
-  const secs = (Date.now() - r.start) / 1000;
+  const secs = (Date.now() - r.start) / 1000, idle = (performance.now() - lastFrameAt) / 1000;
+  if (r.kind === 'video' && idle > 0.5 && !document.hidden) r.info.idle = idle; // a própria câmera parou antes do fim
   try {
     if (r.kind === 'video') {
       if (r.mr.state !== 'inactive') r.mr.stop();
       const blob = await r.mr.result;
       if (!blob.size) { tested.set(r.mr.format, false); throw new Error('vídeo vazio'); }
       await keep(blob, blob.type, r.w, r.h, await r.thumb, { date: r.start, duration: clockText(secs), info: r.info });
+      const end = await frozenEnd(blob).catch(() => 0);
+      if (end > 1) toast(`A imagem parou ${Math.round(end)} s antes do som. Veja em Informações.`);
     } else await buildLapse(r);
   } catch (e) { console.error(e); toast('O vídeo não pôde ser guardado.'); }
   finally { r.renderer?.gl.getExtension('WEBGL_lose_context')?.loseContext(); }
