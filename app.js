@@ -1,7 +1,7 @@
-import { Renderer, STYLES } from './render.js?v=7';
-import * as store from './store.js?v=7';
-import { loadPortrait, portraitReady, personMask } from './portrait.js?v=7';
-import { initGallery, refreshThumb, toast } from './gallery.js?v=7';
+import { Renderer, STYLES } from './render.js?v=8';
+import * as store from './store.js?v=8';
+import { loadPortrait, portraitReady, personMask } from './portrait.js?v=8';
+import { initGallery, refreshThumb, toast } from './gallery.js?v=8';
 
 const $ = id => document.getElementById(id);
 const app = $('app'), video = $('video'), frame = $('frame'), stage = $('stage');
@@ -18,7 +18,10 @@ function persist() {
   const { aspect, res, fps, timer, grid, style, blur, remote } = S;
   try { localStorage.camera = JSON.stringify({ aspect, res, fps, timer, grid, style, blur, remote }); } catch { /* sem armazenamento */ }
 }
-const isMovie = () => S.mode === 'video' || S.mode === 'lapso';
+const isMovie = () => S.mode === 'video' || S.mode === 'cinema' || S.mode === 'lapso';
+const hasSound = () => S.mode === 'video' || S.mode === 'cinema';
+const hasBlur = () => S.mode === 'retrato' || S.mode === 'cinema';
+const movieFps = () => S.mode === 'video' ? S.fps : 30;
 
 let stream = null, track = null, caps = {}, openToken = 0, ready = false;
 let lenses = { wide: null, ultra: null }, usingUltra = false;
@@ -36,14 +39,14 @@ function stopStream() {
 function constraints(deviceId) {
   const big = !isMovie();
   const [w, h] = big ? [4032, 3024] : S.mode === 'video' && S.res === '4K' ? [3840, 2160] : [1920, 1080];
-  const v = { width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: S.mode === 'video' ? S.fps : 30 } };
+  const v = { width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: movieFps() } };
   if (deviceId) v.deviceId = { exact: deviceId };
   else v.facingMode = { ideal: S.front ? 'user' : 'environment' };
   return v;
 }
 async function getStream(deviceId) {
   const v = constraints(deviceId);
-  if (S.mode !== 'video') {
+  if (!hasSound()) {
     if (S.clap && !isMovie()) {
       // Sem os filtros de voz, que apagariam a palma.
       const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
@@ -125,7 +128,7 @@ function stopListening() {
 }
 async function listen(s) {
   try {
-    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=7'));
+    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=8'));
     await Promise.race([audioCtx.resume(), wait(1000)]);
     if (s !== stream || !s.getAudioTracks().length) return;
     stopListening();
@@ -197,7 +200,7 @@ function cropRect(ratio = aspectValue(), dig = digital()) {
   return { x: (vw - w) / 2 / vw, y: (vh - h) / 2 / vh, w: w / vw, h: h / vh, pw: w, ph: h };
 }
 const look = () => ({ ...STYLES[S.style], ev: S.ev });
-const processed = () => S.mode === 'retrato' || S.style !== 'padrao' || S.ev !== 0;
+const processed = () => hasBlur() || S.style !== 'padrao' || S.ev !== 0;
 
 function layout() {
   const r = aspectValue(), W = stage.clientWidth, H = stage.clientHeight;
@@ -210,7 +213,7 @@ function layout() {
   if (video.videoWidth) {
     const c = cropRect(r), st = track?.getSettings?.() ?? {};
     $('info').textContent = isMovie()
-      ? `${Math.min(video.videoWidth, video.videoHeight)}p${S.mode === 'video' && st.frameRate ? ` · ${Math.round(st.frameRate)} fps` : ''}`
+      ? `${Math.min(video.videoWidth, video.videoHeight)}p${hasSound() && st.frameRate ? ` · ${Math.round(st.frameRate)} fps` : ''}`
       : `${(c.pw * c.ph / 1e6).toFixed(1).replace('.', ',')} MP`;
   }
 }
@@ -220,27 +223,49 @@ function eachFrame(fn) {
   const tick = () => { try { fn(); } finally { next(); } };
   next();
 }
-// Retrato: a máscara da visualização é refeita no máximo ~10 vezes por segundo.
-let mask = null, maskAt = 0, maskKey = '';
+// Retrato e Cinema: a máscara é refeita ~10x por segundo no Retrato e ~20x no Cinema,
+// menos se o aparelho for lento.
+let mask = null, maskAt = 0, maskCost = 0, maskKey = '';
 const PERSON = 0.02; // fração mínima da imagem para considerar que há alguém
-function livePortrait(w, h, opts) {
+function updateMask(crop) {
   const now = performance.now(), key = `${S.front}|${S.zoom}|${S.aspect}|${openToken}`;
   if (key !== maskKey) { mask = null; maskKey = key; }
-  if (!mask || now - maskAt > 100) {
+  if (!mask || now - maskAt > Math.max(S.mode === 'cinema' ? 50 : 100, maskCost * 3)) {
     maskAt = now;
-    mask = personMask(video, video.videoWidth, video.videoHeight, opts.crop, mask);
+    mask = personMask(video, video.videoWidth, video.videoHeight, crop, mask);
+    maskCost = performance.now() - now;
   }
   const found = mask.cover > PERSON;
   $('hint').textContent = found ? '' : 'Enquadre uma pessoa';
-  found ? previewR.drawPortrait(video, w, h, opts, mask, S.blur) : previewR.draw(video, w, h, opts);
+  return found;
+}
+// Foco do Cinema: 1 = pessoa nítida, -1 = fundo nítido. Passa de um para o outro aos poucos.
+const focus = { target: 1, now: 1, presence: 0, at: 0 };
+function resetFocus() { focus.target = focus.now = 1; focus.presence = 0; }
+function stepFocus(found) {
+  const t = performance.now(), dt = Math.min(0.1, (t - focus.at) / 1000); focus.at = t;
+  const go = (v, to, step) => v < to ? Math.min(to, v + step) : Math.max(to, v - step);
+  focus.now = go(focus.now, focus.target, dt * 2.5);             // troca em ~0,8 s
+  focus.presence = go(focus.presence, found ? 1 : 0, dt * 3);    // sem salto se a pessoa sair de cena
+}
+const ease = x => x * x * (3 - 2 * x);
+function drawCinema(renderer, w, h, opts) {
+  const blur = S.blur * ease(Math.abs(focus.now)) * ease(focus.presence);
+  if (blur < 0.004) renderer.draw(video, w, h, opts);
+  else renderer.drawPortrait(video, w, h, opts, mask, blur, { side: focus.now < 0 ? 1 : 0, detail: renderer === previewR ? 480 : 640 });
+}
+function switchFocus() {
+  if (S.mode !== 'cinema' || !portraitReady()) return;
+  focus.target = -focus.target;
+  toast(focus.target > 0 ? 'Foco na pessoa' : 'Foco no fundo');
 }
 async function preparePortrait() {
   if (portraitReady()) return;
-  $('hint').textContent = 'Carregando o Retrato…';
-  try { await loadPortrait(); if (S.mode === 'retrato') $('hint').textContent = ''; }
+  $('hint').textContent = 'Carregando o desfoque…';
+  try { await loadPortrait(); if (hasBlur()) $('hint').textContent = ''; }
   catch (e) {
     console.error(e);
-    if (S.mode === 'retrato') $('hint').textContent = 'O Retrato precisa de internet no primeiro uso. Conecte-se e escolha Retrato de novo.';
+    if (hasBlur()) $('hint').textContent = 'O desfoque precisa de internet no primeiro uso. Conecte-se e escolha o modo de novo.';
   }
 }
 
@@ -250,10 +275,19 @@ function onFrame() {
     previewR ??= new Renderer($('preview'));
     const k = Math.min(devicePixelRatio || 1, 2);
     const w = even(frame.clientWidth * k), h = even(frame.clientHeight * k), opts = { crop: cropRect(), mirror: S.front, look: look() };
-    if (S.mode === 'retrato' && portraitReady()) livePortrait(w, h, opts);
-    else previewR.draw(video, w, h, opts);
+    if (!hasBlur() || !portraitReady()) previewR.draw(video, w, h, opts);
+    else {
+      const found = updateMask(opts.crop);
+      if (S.mode === 'cinema') { stepFocus(found); drawCinema(previewR, w, h, opts); }
+      else if (found) previewR.drawPortrait(video, w, h, opts, mask, S.blur);
+      else previewR.draw(video, w, h, opts);
+    }
   }
-  if (rec?.canvas) rec.renderer.draw(video, rec.w, rec.h, { crop: cropRect(rec.w / rec.h), look: look() });
+  if (rec?.canvas) {
+    const opts = { crop: cropRect(rec.w / rec.h), look: look() };
+    if (S.mode === 'cinema' && mask) drawCinema(rec.renderer, rec.w, rec.h, opts);
+    else rec.renderer.draw(video, rec.w, rec.h, opts);
+  }
 }
 const nextFrame = () => new Promise(r => {
   const t = setTimeout(r, 400); // não trava se a câmera parar de entregar quadros
@@ -278,7 +312,8 @@ function thumbOf(src, w, h) {
 const shotInfo = () => ({
   mode: S.mode, lens: S.front ? 'frontal' : usingUltra ? 'ultra' : 'principal', zoom: Math.round(S.zoom * 10) / 10,
   style: STYLES[S.style].nome, ev: S.ev, flash: S.flash,
-  fps: S.mode === 'video' ? Math.round(track?.getSettings?.().frameRate || S.fps) : undefined,
+  blur: S.mode === 'cinema' ? S.blur : undefined,
+  fps: hasSound() ? Math.round(track?.getSettings?.().frameRate || movieFps()) : undefined,
 });
 async function keep(blob, type, w, h, thumb, extra = {}) {
   const date = extra.date ?? Date.now();
@@ -391,6 +426,7 @@ function recorder(src, bits) {
 function startVideo() {
   if (!ready || rec) return;
   if (!MIME) { toast('Este navegador não grava vídeo.'); return; }
+  if (S.mode === 'cinema' && !portraitReady()) { toast('O Cinema ainda não carregou.'); return; }
   const vw = video.videoWidth, vh = video.videoHeight;
   // Sem estilo nem recorte grava direto da câmera; senão passa pelo canvas (até 1080p).
   const viaCanvas = processed() || digital() > 1.01 || !(caps.zoom?.max > 1);
@@ -402,10 +438,10 @@ function startVideo() {
       r.w = even(c.pw * k); r.h = even(c.ph * k);
       renderer = r.renderer = new Renderer(document.createElement('canvas'));
       renderer.draw(video, r.w, r.h, { crop: cropRect(r.w / r.h), look: look() });
-      src = new MediaStream([...renderer.canvas.captureStream(S.fps).getVideoTracks(), ...stream.getAudioTracks()]);
+      src = new MediaStream([...renderer.canvas.captureStream(movieFps()).getVideoTracks(), ...stream.getAudioTracks()]);
     }
     const big = Math.max(r.w, r.h) > 1920;
-    r.mr = recorder(src, (big ? 45e6 : 14e6) * (S.fps > 30 ? 1.5 : 1));
+    r.mr = recorder(src, (big ? 45e6 : 14e6) * (movieFps() > 30 ? 1.5 : 1));
     r.mr.onerror = () => endRecording();
     r.mr.start();
   } catch (e) { console.error(e); toast('Não foi possível iniciar a gravação.'); return; }
@@ -527,8 +563,8 @@ function ui() {
   $('tab-styles').classList.toggle('on', S.style !== 'padrao');
   $('tab-styles').textContent = S.style === 'padrao' ? 'Estilo' : STYLES[S.style].nome;
   $('tab-ev').classList.toggle('on', S.ev !== 0);
-  $('tab-blur').hidden = S.mode !== 'retrato';
-  if (S.mode !== 'retrato') { $('blurbox').hidden = true; $('tab-blur').ariaExpanded = 'false'; }
+  $('tab-blur').hidden = !hasBlur();
+  if (!hasBlur()) { $('blurbox').hidden = true; $('tab-blur').ariaExpanded = 'false'; }
   $('blur').value = S.blur; $('blurout').textContent = `${Math.round(S.blur * 100)}%`;
   $('evout').textContent = `${S.ev > 0 ? '+' : ''}${S.ev.toFixed(1).replace('.', ',')}`;
   document.querySelectorAll('#styles button').forEach(b => {
@@ -551,9 +587,11 @@ function ui() {
 }
 function setMode(m) {
   if (rec || busy) return;
-  if (m === 'retrato') preparePortrait(); else $('hint').textContent = '';
+  $('hint').textContent = '';
+  if (m === 'retrato' || m === 'cinema') preparePortrait();
   if (m === S.mode) return;
   if (isMovie()) torch(false);
+  if (m === 'cinema') { resetFocus(); toast('Toque na imagem para trocar o foco'); }
   S.mode = m; S.flash = false; S.zoom = Math.min(S.zoom, maxZoom());
   ui(); openCamera();
 }
@@ -604,7 +642,7 @@ $('shutter').onclick = () => {
 };
 function pressShutter() {
   if (rec) endRecording();
-  else if (S.mode === 'video') { if (!busy) startVideo(); }
+  else if (hasSound()) { if (!busy) startVideo(); }
   else if (S.mode === 'lapso') { if (!busy) startLapse(); }
   else takePhoto();
 }
@@ -676,6 +714,16 @@ addEventListener('pointermove', e => {
 });
 for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => { fingers.delete(e.pointerId); if (fingers.size < 2) pinch = null; });
 document.addEventListener('gesturestart', e => e.preventDefault()); // zoom de página do Safari
+
+// Toque simples na imagem: troca o foco no Cinema (não conta pinça, arrasto nem os botões de zoom)
+let tap = null;
+stage.addEventListener('pointerdown', e => {
+  tap = fingers.size === 1 && !e.target.closest('button') ? { x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
+});
+stage.addEventListener('pointerup', e => {
+  if (tap && e.timeStamp - tap.t < 400 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 12) switchFocus();
+  tap = null;
+});
 
 video.addEventListener('resize', layout);
 new ResizeObserver(layout).observe(stage);

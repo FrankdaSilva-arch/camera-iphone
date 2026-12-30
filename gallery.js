@@ -1,4 +1,4 @@
-import * as store from './store.js?v=7';
+import * as store from './store.js?v=8';
 const $ = id => document.getElementById(id);
 
 let toastTimer;
@@ -80,7 +80,7 @@ function setSelecting(on) {
 }
 
 const num = (n, d = 1) => n.toFixed(d).replace('.', ',');
-const MODES = { foto: 'Foto', retrato: 'Retrato', noite: 'Noite', video: 'Vídeo', lapso: 'Time-lapse' };
+const MODES = { foto: 'Foto', retrato: 'Retrato', noite: 'Noite', video: 'Vídeo', cinema: 'Cinema', lapso: 'Time-lapse' };
 const LENSES = { principal: 'Traseira principal', ultra: 'Traseira ultra-angular', frontal: 'Frontal' };
 function details(m, f) {
   const d = new Date(m.date), i = m.info, isVideo = m.type.startsWith('video');
@@ -96,7 +96,7 @@ function details(m, f) {
     rows.push(['Modo', MODES[i.mode]], ['Câmera', LENSES[i.lens]], ['Zoom', `${String(i.zoom).replace('.', ',')}×`]);
     if (i.fps) rows.push(['Quadros', `${i.fps} fps`]);
     rows.push(['Estilo', i.style], ['Luz', `${i.ev > 0 ? '+' : ''}${num(i.ev)}`]);
-    if (i.mode === 'retrato') rows.push(['Desfoque do fundo', i.blur ? `${Math.round(i.blur * 100)}%` : 'Não aplicado']);
+    if (i.mode === 'retrato' || i.mode === 'cinema') rows.push(['Desfoque do fundo', i.blur ? `${Math.round(i.blur * 100)}%` : 'Não aplicado']);
     rows.push(['Flash', i.flash ? 'Ligado' : 'Desligado']);
   }
   rows.push(['Arquivo', f.name]);

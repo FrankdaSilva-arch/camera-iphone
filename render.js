@@ -52,21 +52,24 @@ void main() {
   o = vec4(c, smoothstep(.25, .75, s / n));
 }`.replace('uniform vec2 px;', 'uniform vec2 px; uniform vec4 crop;');
 // Retrato 2: desfoque em disco só com o fundo, para a pessoa não vazar em volta de si mesma.
-const FS_BLUR = HEAD + `uniform float radius, ratio;
+const FS_BLUR = HEAD + `uniform float radius, ratio, side;
 void main() {
   vec3 s = texture(tex, tc).rgb * .001; float n = .001;
   for (int i = 0; i < 72; i++) {
     float f = float(i), r = sqrt((f + .5) / 72.) * radius, a = f * 2.399963;
     vec4 t = texture(tex, tc + r * vec2(cos(a) / ratio, sin(a)));
     float l = dot(t.rgb, vec3(.2126, .7152, .0722));
-    float w = (1. - t.a) * (1. + 3. * l * l * l); // luzes do fundo viram discos claros
+    float w = mix(1. - t.a, mix(.15, 1., t.a), side) * (1. + 3. * l * l * l); // luzes do fundo viram discos claros
     s += t.rgb * w; n += w;
   }
   o = vec4(s / n, 1);
 }`;
 // Retrato 3: pessoa nítida sobre o fundo desfocado.
-const FS_JOIN = HEAD + GRADE + `uniform sampler2D mask, back;
-void main() { o = grade(mix(texture(back, tc).rgb, texture(tex, uv).rgb, texture(mask, tc).a)); }`;
+const FS_JOIN = HEAD + GRADE + `uniform sampler2D mask, back; uniform float side, amount;
+void main() {
+  float a = texture(mask, tc).a, sharp = mix(1., mix(a, 1. - a, side), amount);
+  o = grade(mix(texture(back, tc).rgb, texture(tex, uv).rgb, sharp));
+}`;
 
 const FULL = { x: 0, y: 0, w: 1, h: 1 };
 const NEUTRAL = { ev: 0, gamma: 1, contrast: 0, sat: 1, temp: 0 };
@@ -175,13 +178,14 @@ export class Renderer {
     return { tex, fbo };
   }
 
-  // Foto com fundo desfocado. mask = { data, w, h } do mesmo recorte; blur de 0 a 1.
-  drawPortrait(source, w, h, { crop, mirror, look }, mask, blur) {
+  // Imagem com desfoque. mask = { data, w, h } do mesmo recorte; blur de 0 a 1.
+  // side: 0 desfoca o fundo, 1 desfoca a pessoa. detail: lado maior da imagem usada no desfoque.
+  drawPortrait(source, w, h, { crop, mirror, look }, mask, blur, { side = 0, detail = 1280 } = {}) {
     if (this.lost) return;
     const gl = this.gl;
     this.extra ??= { edge: this.program(FS_EDGE), blur: this.program(FS_BLUR), join: this.program(FS_JOIN) };
     this.size(w, h);
-    const k = Math.min(1, 1280 / Math.max(w, h)), lw = Math.round(w * k), lh = Math.round(h * k);
+    const k = Math.min(1, detail / Math.max(w, h)), lw = Math.round(w * k), lh = Math.round(h * k);
     if (this.low?.w !== lw || this.low?.h !== lh) {
       for (const t of this.low ? [this.low.a, this.low.b] : []) { gl.deleteFramebuffer(t.fbo); gl.deleteTexture(t.tex); }
       this.low = { w: lw, h: lh, a: this.target(lw, lh), b: this.target(lw, lh) };
@@ -201,10 +205,10 @@ export class Renderer {
     this.bind(1, null);
     this.bind(0, a.tex);
     gl.bindFramebuffer(gl.FRAMEBUFFER, b.fbo);
-    this.pass(lw, lh, { flipY: false, with: this.extra.blur, set: { radius: blur * 0.06 * Math.min(1, lw / lh), ratio: lw / lh } });
+    this.pass(lw, lh, { flipY: false, with: this.extra.blur, set: { radius: blur * 0.06 * Math.min(1, lw / lh), ratio: lw / lh, side } });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.bind(0, this.tex); this.bind(1, a.tex); this.bind(2, b.tex);
-    this.pass(w, h, { crop, mirror, look, with: this.extra.join });
+    this.pass(w, h, { crop, mirror, look, with: this.extra.join, set: { side, amount: Math.min(1, blur * 12) } }); // perto de zero, volta à imagem nítida
     this.bind(1, null); this.bind(2, null);
   }
 
