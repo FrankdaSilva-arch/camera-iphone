@@ -1,8 +1,8 @@
-import { Renderer, STYLES } from './render.js?v=13';
-import * as store from './store.js?v=13';
-import { readMovie } from './media.js?v=13';
-import { loadPortrait, portraitReady, personMask } from './portrait.js?v=13';
-import { initGallery, refreshThumb, toast } from './gallery.js?v=13';
+import { Renderer, STYLES } from './render.js?v=14';
+import * as store from './store.js?v=14';
+import { readMovie } from './media.js?v=14';
+import { loadPortrait, portraitReady, personMask } from './portrait.js?v=14';
+import { initGallery, refreshThumb, toast } from './gallery.js?v=14';
 
 const $ = id => document.getElementById(id);
 const app = $('app'), video = $('video'), frame = $('frame'), stage = $('stage');
@@ -57,14 +57,6 @@ async function getStream(deviceId) {
     }
     return navigator.mediaDevices.getUserMedia({ video: v });
   }
-  // Microfone externo já conhecido: abre antes da câmera, para o iOS não fixar o interno.
-  await listMics().catch(() => {});
-  micsSeen = mics.map(m => m.label).sort().join('|');
-  const mic = await openExternal();
-  if (mic) {
-    try { const s = await navigator.mediaDevices.getUserMedia({ video: v }); s.addTrack(mic); return s; }
-    catch (e) { mic.stop(); throw e; }
-  }
   let s;
   try { s = await navigator.mediaDevices.getUserMedia({ video: v, audio: soundRules() }); }
   catch (e) {
@@ -72,8 +64,7 @@ async function getStream(deviceId) {
     toast('Sem acesso ao microfone: o vídeo sairá sem som.');
     return s;
   }
-  await useBestMic(s);
-  return s;
+  return s; // o microfone externo entra depois, com a câmera já ligada (settleMic)
 }
 
 /* ---------- Microfone ---------- */
@@ -90,62 +81,70 @@ const isExternal = label => !!label && !OWN_MIC.test(label);
 // A escolha da pessoa; no automático, um microfone externo ligado no iPhone vem antes do interno.
 const wantedMic = () => mics.find(m => m.label === S.mic) ?? mics.find(m => isExternal(m.label) && !BLUETOOTH.test(m.label));
 const usesMic = (t, m) => t.label === m.label || t.getSettings().deviceId === m.deviceId;
-// O Safari às vezes lista o microfone externo e mesmo assim entrega o do iPhone (falha do iOS).
-// Cada caminho pede o microfone de um jeito; o que funcionar fica guardado em S.micWay.
+// O Safari lista o microfone externo, mas entrega o do iPhone se ele for pedido com o som parado.
+// Com o som e a câmera já funcionando, a troca é aceita (visto no Safari 26.6 com um Lark M2).
 const openAudio = async audio => (await navigator.mediaDevices.getUserMedia({ audio })).getAudioTracks()[0];
+const exactly = (id, rules = soundRules()) => openAudio({ ...rules, deviceId: { exact: id } });
 const session = type => { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch { /* sem suporte */ } };
-const otherRules = () => ({ echoCancellation: !S.voice, noiseSuppression: !S.voice, autoGainControl: !S.voice });
+// now = microfone ligado neste momento. O que funcionar fica guardado em S.micWay.
 const WAYS = {
-  direto: id => openAudio({ ...soundRules(), deviceId: { exact: id } }),
-  filtro: id => openAudio({ ...otherRules(), deviceId: { exact: id } }),
-  simples: id => openAudio({ deviceId: { exact: id } }),
-  sessao: async id => { session('play-and-record'); await wait(300); return openAudio({ ...soundRules(), deviceId: { exact: id } }); },
-  troca: async id => { // abre o interno e muda com ele ainda ligado
+  troca: id => exactly(id),
+  reabre: async (id, now) => {
+    now.stop(); await wait(600);
     const first = await openAudio(soundRules());
-    try { await wait(500); return await openAudio({ ...soundRules(), deviceId: { exact: id } }); } finally { first.stop(); }
+    try { await wait(500); return await exactly(id); } finally { first.stop(); }
   },
-  repete: async id => { // a primeira abertura muda a rota do iOS; a segunda já nasce nela
-    const first = await openAudio({ ...soundRules(), deviceId: { exact: id } });
-    await wait(1200); first.stop(); await wait(600);
-    return openAudio({ ...soundRules(), deviceId: { exact: id } });
+  filtro: id => exactly(id, { echoCancellation: !S.voice, noiseSuppression: !S.voice, autoGainControl: !S.voice }),
+  sessao: async id => { session('play-and-record'); await wait(300); return exactly(id); },
+  repete: async id => {
+    const first = await exactly(id);
+    try { await wait(1000); return await exactly(id); } finally { first.stop(); }
   },
 };
-let micRefused = ''; // microfone que falhou em todos os caminhos: não insiste até algo mudar
-async function tryWay(way, label) {
-  let t = null, note;
+let micRefused = ''; // microfone que falhou em todas as tentativas: não insiste até algo mudar
+// Troca o microfone de uma gravação aberta. Devolve o que aconteceu; ok = o microfone certo ficou ligado.
+async function tryWay(s, way, label, valid) {
+  const now = s.getAudioTracks()[0];
+  let t = null, ok = false, note;
   try {
     const want = (await listMics()).find(m => m.label === label); // o identificador pode mudar a cada vez
     if (!want) return { note: 'sumiu da lista' };
-    t = await WAYS[way](want.deviceId);
-    await wait(300);
-    if (t.readyState === 'live' && usesMic(t, want)) return { track: t, note: 'funcionou' };
-    note = `veio ${t.label || 'sem nome'}`;
+    t = await WAYS[way](want.deviceId, now);
+    if (now !== t) now.stop();
+    await wait(500);
+    ok = t.readyState === 'live' && usesMic(t, want);
+    note = ok ? 'funcionou' : `veio ${t.label || 'sem nome'}${t.readyState === 'live' ? '' : ' (parado)'}`;
   } catch (e) { note = e.name || 'erro'; }
-  t?.stop();
-  if (way === 'sessao') session('auto');
-  return { note };
+  if (way === 'sessao' && !ok) session('auto');
+  if (!valid()) { t?.stop(); return { note: 'cancelado' }; } // a câmera fechou no meio
+  if (t?.readyState !== 'live' && now.readyState !== 'live') t = await openAudio(soundRules()).catch(() => null); // nunca fica mudo
+  if (!valid()) { t?.stop(); return { note: 'cancelado' }; }
+  if (t && t !== now) { s.removeTrack(now); now.stop(); s.addTrack(t); }
+  return { ok, note };
 }
-async function openExternal() {
-  const want = wantedMic();
-  if (!want || !isExternal(want.label) || micRefused === want.label) return null;
-  for (const way of S.micWay ? [S.micWay] : ['direto', 'filtro']) {
-    const { track: t } = await tryWay(way, want.label);
-    if (t) return t;
-  }
-  micRefused = want.label;
-  return null;
-}
-// Primeira vez (a lista só vem depois da permissão) ou escolha do microfone do iPhone com outro ligado.
-async function useBestMic(s) {
+async function useBestMic(s, valid) {
   try {
     await listMics();
-    micsSeen = mics.map(m => m.label).sort().join('|');
     const want = wantedMic(), now = s.getAudioTracks()[0];
-    if (!want || !now || usesMic(now, want) || micRefused === want.label) return;
-    now.stop(); s.removeTrack(now); // o iOS só mantém um microfone aberto por vez
-    const t = isExternal(want.label) ? await openExternal() : await openAudio({ ...soundRules(), deviceId: { exact: want.deviceId } }).catch(() => null);
-    s.addTrack(t ?? await openAudio(soundRules()));
+    if (!valid() || !want || !now || (now.readyState === 'live' && usesMic(now, want)) || micRefused === want.label) return;
+    if (!isExternal(want.label)) { await tryWay(s, 'troca', want.label, valid); return; }
+    const best = WAYS[S.micWay] ? S.micWay : 'troca';
+    for (const way of [best, best === 'reabre' ? 'troca' : 'reabre', best]) {
+      if ((await tryWay(s, way, want.label, valid)).ok || !valid()) return;
+    }
+    micRefused = want.label;
   } catch (e) { console.warn(e); }
+}
+// Acerta o microfone com a câmera já na tela; a gravação espera terminar.
+let settling = null;
+function settleMic(s) {
+  const job = useBestMic(s, () => s === stream).finally(() => {
+    if (settling === job) settling = null;
+    if (s === stream) layout();
+  });
+  settling = job;
+  layout();
+  return job;
 }
 const micName = () => stream?.getAudioTracks()[0]?.label || '';
 let micTimer, micChanged = false; // mudou durante uma gravação: reabre quando ela terminar
@@ -205,7 +204,11 @@ async function openCamera() {
     if (!canFlash()) S.flash = false;
     applyZoom(); syncTorch(); ui();
     if (S.clap && !isMovie()) listen(s);
-    if (hasSound()) checkCodec();
+    if (hasSound()) {
+      micsSeen = (await listMics().catch(() => [])).map(m => m.label).sort().join('|');
+      if (s !== stream) return;
+      settleMic(s).then(() => { if (s === stream) checkCodec(); });
+    }
   } catch (e) {
     if (token !== openToken) return;
     showError(e.name === 'NotAllowedError'
@@ -228,7 +231,7 @@ function stopListening() {
 }
 async function listen(s) {
   try {
-    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=13'));
+    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=14'));
     await Promise.race([audioCtx.resume(), wait(1000)]);
     if (s !== stream || !s.getAudioTracks().length) return;
     stopListening();
@@ -313,7 +316,7 @@ function layout() {
   if (video.videoWidth) {
     const c = cropRect(r), st = track?.getSettings?.() ?? {};
     $('info').textContent = isMovie()
-      ? `${Math.min(video.videoWidth, video.videoHeight)}p${hasSound() && st.frameRate ? ` · ${Math.round(st.frameRate)} fps` : ''}${hasSound() ? `\n${micName() ? `Mic: ${micName()}` : 'Sem microfone'}` : ''}`
+      ? `${Math.min(video.videoWidth, video.videoHeight)}p${hasSound() && st.frameRate ? ` · ${Math.round(st.frameRate)} fps` : ''}${hasSound() ? `\n${settling ? 'Mic: conectando…' : micName() ? `Mic: ${micName()}` : 'Sem microfone'}` : ''}`
       : `${(c.pw * c.ph / 1e6).toFixed(1).replace('.', ',')} MP`;
   }
 }
@@ -592,9 +595,13 @@ async function startVideo() {
   if (!ready || rec || starting) return;
   if (!MIME) { toast('Este navegador não grava vídeo.'); return; }
   if (S.mode === 'cinema' && !portraitReady()) { toast('O Cinema ainda não carregou.'); return; }
-  if (checking) {
+  if (hasSound()) {
     starting = true;
-    try { await checking; } finally { starting = false; }
+    try {
+      if (!settling) settleMic(stream); // confere se o microfone certo continua ligado
+      await settling;
+      await checking;
+    } finally { starting = false; }
     if (!ready || rec || !hasSound()) return;
   }
   const vw = video.videoWidth, vh = video.videoHeight;
@@ -909,7 +916,7 @@ function stopMicTest() {
   micTest = null;
   $('m-level').hidden = true; $('m-test').textContent = 'Testar microfone'; $('m-status').textContent = '';
 }
-async function startMicTest(connected = false) {
+async function startMicTest() {
   const me = micTest = {};
   audioCtx ??= new AudioContext(); // precisa nascer de um toque no iOS
   audioCtx.resume();
@@ -920,12 +927,12 @@ async function startMicTest(connected = false) {
       s = await navigator.mediaDevices.getUserMedia({ audio: soundRules() });
       if (micTest !== me) { s.getTracks().forEach(t => t.stop()); return; }
       me.own = s;
-      await useBestMic(s);
+      await useBestMic(s, () => micTest === me);
       if (micTest !== me) { s.getTracks().forEach(t => t.stop()); return; }
-    } else await listMics();
+    } else { await settling; await checking; await listMics(); if (micTest !== me) return; }
     micUi();
     const want = wantedMic();
-    if (!connected && want && isExternal(want.label) && !usesMic(s.getAudioTracks()[0], want)) { await connectMic(me, want.label); return; }
+    if (want && isExternal(want.label) && !usesMic(s.getAudioTracks()[0], want) && !(await connectMic(me, s, want.label))) return;
     const track = s.getAudioTracks()[0], src = audioCtx.createMediaStreamSource(new MediaStream([track])), an = audioCtx.createAnalyser();
     an.fftSize = 2048; src.connect(an);
     me.nodes = [src, an];
@@ -950,30 +957,23 @@ async function startMicTest(connected = false) {
     if (micTest === me) { stopMicTest(); $('m-status').textContent = 'Não foi possível abrir o microfone. Confira a permissão em Ajustes › Apps › Safari › Microfone.'; }
   }
 }
-// Percorre todos os caminhos com a câmera fechada e mostra o resultado de cada um.
-async function connectMic(me, label) {
-  me.own?.getTracks().forEach(t => t.stop()); me.own = null;
-  ++openToken; stopStream();
-  const log = [], ways = Object.keys(WAYS);
+// Percorre todos os caminhos com a câmera ligada, como numa gravação, e mostra o resultado de cada um.
+async function connectMic(me, s, label) {
+  const log = [], ways = Object.keys(WAYS), valid = () => micTest === me && (s === stream || s === me.own);
   let found = null;
   for (const way of ways) {
-    if (micTest !== me) break;
     $('m-status').textContent = `Tentando conectar ${label}… ${log.length + 1} de ${ways.length}`;
-    await wait(500); // dá tempo de o iOS soltar o microfone anterior
-    const r = await tryWay(way, label);
+    const r = await tryWay(s, way, label, valid);
+    if (!valid()) return false;
     log.push(`${log.length + 1}. ${way}: ${r.note}`);
-    if (r.track) { found = way; r.track.stop(); break; }
+    if (r.ok) { found = way; break; }
   }
-  const alive = micTest === me;
-  if (alive || found) { S.micWay = found; micRefused = found ? '' : label; persist(); }
-  if (alive) stopMicTest();
-  if (document.hidden || !$('gallery').hidden) return;
-  await wait(300); await openCamera();
-  if (!alive || $('settings').hidden) return;
-  const works = found && (!hasSound() || micName() === label);
-  if (works) { startMicTest(true); return; }
+  S.micWay = found; micRefused = found ? '' : label; persist(); layout();
+  if (found) return true;
+  stopMicTest();
   const v = navigator.userAgent.match(/Version\/([\d.]+)/)?.[1];
-  $('m-status').textContent = `${found ? `O ${label} abriu sozinho, mas o iOS voltou para o microfone do iPhone ao abrir a câmera.` : `O iOS não liberou o ${label} para o Safari.`} Os vídeos saem com o som do iPhone.\n\nMande um print disto:\n${log.join('\n')}${v ? `\nSafari ${v}` : ''}`;
+  $('m-status').textContent = `O iOS não liberou o ${label} para o Safari. Os vídeos saem com o som do iPhone.\n\nMande um print disto:\n${log.join('\n')}${v ? `\nSafari ${v}` : ''}`;
+  return false;
 }
 $('m-test').onclick = () => micTest ? stopMicTest() : startMicTest();
 
