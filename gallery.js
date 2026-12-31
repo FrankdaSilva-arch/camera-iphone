@@ -1,5 +1,5 @@
-import * as store from './store.js?v=20';
-import { readMovie } from './media.js?v=20';
+import * as store from './store.js?v=21';
+import { readMovie } from './media.js?v=21';
 const $ = id => document.getElementById(id);
 
 let toastTimer;
@@ -117,6 +117,7 @@ function details(m, f, movie) {
       if (i.idle) rows.push(['Câmera parada', `${num(i.idle)} s antes do fim da gravação`]);
     }
     if (i.fps) rows.push(['Quadros da câmera', `${i.fps} fps`]);
+    if (i.mirror != null) rows.push(['Espelho', i.mirror ? 'Ligado' : 'Desligado']);
     rows.push(['Estilo', i.style], ['Luz', `${i.ev > 0 ? '+' : ''}${num(i.ev)}`]);
     if (i.mode === 'retrato' || i.mode === 'cinema') rows.push(['Desfoque do fundo', i.blur ? `${Math.round(i.blur * 100)}%` : 'Não aplicado']);
     if (i.cut) rows.push(['Recorte da pessoa', i.cut]);

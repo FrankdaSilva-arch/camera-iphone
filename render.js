@@ -217,7 +217,7 @@ export class Renderer {
   }
 
   // Média de N quadros (reduz o ruído em pouca luz). nextFrame() espera um quadro novo.
-  async stack(source, w, h, crop, look, n, nextFrame, onProgress) {
+  async stack(source, w, h, crop, look, n, nextFrame, mirror = false) {
     const gl = this.gl;
     this.size(w, h);
     const acc = this.texture(), fbo = gl.createFramebuffer();
@@ -239,11 +239,10 @@ export class Renderer {
         gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
         this.pass(w, h, { crop });
         gl.disable(gl.BLEND);
-        onProgress?.(i / n);
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.bindTexture(gl.TEXTURE_2D, acc);
-      this.pass(w, h, { flipY: false, look }); // a textura do FBO já está de cabeça para cima
+      this.pass(w, h, { flipY: false, mirror, look }); // a textura do FBO já está de cabeça para cima
     } finally {
       gl.disable(gl.BLEND);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);

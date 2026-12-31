@@ -1,8 +1,8 @@
-import { Renderer, STYLES } from './render.js?v=20';
-import * as store from './store.js?v=20';
-import { readMovie } from './media.js?v=20';
-import { loadPortrait, portraitReady, personMask, loadFine, fineReady, fineMask } from './portrait.js?v=20';
-import { initGallery, refreshThumb, toast } from './gallery.js?v=20';
+import { Renderer, STYLES } from './render.js?v=21';
+import * as store from './store.js?v=21';
+import { readMovie } from './media.js?v=21';
+import { loadPortrait, portraitReady, personMask, loadFine, fineReady, fineMask } from './portrait.js?v=21';
+import { initGallery, refreshThumb, toast } from './gallery.js?v=21';
 
 const $ = id => document.getElementById(id);
 const app = $('app'), video = $('video'), frame = $('frame'), stage = $('stage');
@@ -12,14 +12,14 @@ const even = n => Math.max(2, Math.round(n / 2) * 2);
 
 /* ---------- Estado ---------- */
 const saved = (() => { try { return JSON.parse(localStorage.camera || '{}'); } catch { return {}; } })();
-const S = { aspect: '4:3', res: '1080p', fps: 60, timer: 0, grid: false, style: 'padrao', blur: 0.6, remote: null, audio: 'aac', voice: false, codec: 'hevc', mic: null, micWay: null, ...saved,
+const S = { aspect: '4:3', res: '1080p', fps: 60, timer: 0, grid: false, style: 'padrao', blur: 0.6, remote: null, audio: 'aac', voice: false, codec: 'hevc', mic: null, micWay: null, mirrorPhoto: false, mirrorVideo: false, ...saved,
   mode: 'foto', front: false, zoom: 1, ev: 0, flash: false, clap: false };
 if (!STYLES[S.style]) S.style = 'padrao';
 if (typeof S.voice === 'string') S.voice = S.voice !== 'off'; // a versão 15 guardava o filtro de voz como texto
 if (!saved.codec) S.fps = 60; // versão 11: quem já usava a app passa uma vez para 60 fps, mais fluido
 function persist() {
-  const { aspect, res, fps, timer, grid, style, blur, remote, audio, voice, codec, mic, micWay } = S;
-  try { localStorage.camera = JSON.stringify({ aspect, res, fps, timer, grid, style, blur, remote, audio, voice, codec, mic, micWay }); } catch { /* sem armazenamento */ }
+  const { aspect, res, fps, timer, grid, style, blur, remote, audio, voice, codec, mic, micWay, mirrorPhoto, mirrorVideo } = S;
+  try { localStorage.camera = JSON.stringify({ aspect, res, fps, timer, grid, style, blur, remote, audio, voice, codec, mic, micWay, mirrorPhoto, mirrorVideo }); } catch { /* sem armazenamento */ }
 }
 const isMovie = () => S.mode === 'video' || S.mode === 'cinema' || S.mode === 'lapso';
 const hasSound = () => S.mode === 'video' || S.mode === 'cinema';
@@ -232,7 +232,7 @@ function stopListening() {
 }
 async function listen(s) {
   try {
-    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=20'));
+    await (clapModule ??= audioCtx.audioWorklet.addModule('clap.js?v=21'));
     await Promise.race([audioCtx.resume(), wait(1000)]);
     if (s !== stream || !s.getAudioTracks().length) return;
     stopListening();
@@ -343,6 +343,8 @@ function cropRect(ratio = aspectValue(), dig = digital()) {
   w /= dig; h /= dig;
   return { x: (vw - w) / 2 / vw, y: (vh - h) / 2 / vh, w: w / vw, h: h / vh, pw: w, ph: h };
 }
+// Câmera frontal: na tela é sempre espelho; no arquivo, só se a pessoa pedir em Configurações.
+const mirrored = () => S.front && (isMovie() ? S.mirrorVideo : S.mirrorPhoto);
 const look = () => ({ ...STYLES[S.style], ev: S.ev });
 const processed = () => hasBlur() || S.style !== 'padrao' || S.ev !== 0;
 
@@ -432,7 +434,7 @@ function onFrame() {
     }
   }
   if (rec?.canvas) {
-    const opts = { crop: cropRect(rec.w / rec.h), look: look() };
+    const opts = { crop: cropRect(rec.w / rec.h), mirror: mirrored(), look: look() };
     if (S.mode === 'cinema' && portraitReady() && rec.renderer.canvas.isConnected) stepFocus(updateMask(opts.crop));
     if (S.mode === 'cinema' && mask) drawCinema(rec.renderer, rec.w, rec.h, opts);
     else rec.renderer.draw(video, rec.w, rec.h, opts);
@@ -460,7 +462,7 @@ function thumbOf(src, w, h) {
 // Ajustes usados na captura, mostrados em "Informações" na galeria.
 const shotInfo = () => ({
   mode: S.mode, lens: S.front ? 'frontal' : usingUltra ? 'ultra' : 'principal', zoom: Math.round(S.zoom * 10) / 10,
-  style: STYLES[S.style].nome, ev: S.ev, flash: S.flash,
+  style: STYLES[S.style].nome, ev: S.ev, flash: S.flash, mirror: S.front ? mirrored() : undefined,
   blur: S.mode === 'cinema' ? S.blur : undefined,
   mic: hasSound() ? micName() || undefined : undefined,
   fps: hasSound() ? Math.round(track?.getSettings?.().frameRate || movieFps()) : undefined,
@@ -479,13 +481,13 @@ async function keep(blob, type, w, h, thumb, extra = {}) {
 function blink() { const b = $('blink'); b.classList.remove('go'); void b.offsetWidth; b.classList.add('go'); }
 
 async function shoot() {
-  const r = photoRenderer(), c = cropRect(), date = Date.now(), info = shotInfo();
+  const r = photoRenderer(), c = cropRect(), date = Date.now(), info = shotInfo(), mirror = mirrored();
   let w = even(c.pw), h = even(c.ph);
   if (S.mode === 'noite') {
     const k = Math.min(1, 3264 / Math.max(w, h)); // limite de memória gráfica
     w = even(w * k); h = even(h * k);
     const msg = $('count'); msg.className = 'msg'; msg.textContent = 'Não mexa o iPhone';
-    try { await r.stack(video, w, h, c, { ...look(), ev: S.ev + 0.6, gamma: 0.88 }, 14, nextFrame); snap(); }
+    try { await r.stack(video, w, h, c, { ...look(), ev: S.ev + 0.6, gamma: 0.88 }, 14, nextFrame, mirror); snap(); }
     finally { msg.textContent = ''; msg.className = ''; }
   } else if (S.mode === 'retrato') {
     // Congela o quadro para a máscara e a foto serem do mesmo instante.
@@ -503,13 +505,13 @@ async function shoot() {
         catch (e) { console.warn(e); }
         finally { msg.textContent = ''; msg.className = ''; }
       }
-      r.drawPortrait(still, w, h, { crop: all, look: look() }, best ?? m, S.blur);
+      r.drawPortrait(still, w, h, { crop: all, mirror, look: look() }, best ?? m, S.blur);
       info.blur = S.blur; info.cut = best ? 'Preciso' : 'Rápido';
     }
-    else { r.draw(still, w, h, { crop: all, look: look() }); toast('Ninguém reconhecido: foto salva sem desfoque.'); }
+    else { r.draw(still, w, h, { crop: all, mirror, look: look() }); toast('Ninguém reconhecido: foto salva sem desfoque.'); }
     still.width = still.height = 1; // devolve a memória logo
   } else {
-    r.draw(video, w, h, { crop: c, look: look() });
+    r.draw(video, w, h, { crop: c, mirror, look: look() });
     snap();
   }
   if (!info.cut || info.cut === 'Rápido') blink();
@@ -664,8 +666,8 @@ async function startVideo() {
     if (!ready || rec || !hasSound()) return;
   }
   const vw = video.videoWidth, vh = video.videoHeight;
-  // Sem estilo nem recorte grava direto da câmera; senão passa pelo canvas (até 1080p).
-  const viaCanvas = processed() || digital() > 1.01 || !(caps.zoom?.max > 1);
+  // Sem estilo, recorte nem espelho grava direto da câmera; senão passa pelo canvas (até 1080p).
+  const viaCanvas = processed() || mirrored() || digital() > 1.01 || !(caps.zoom?.max > 1);
   const r = { kind: 'video', canvas: viaCanvas, w: vw, h: vh, start: Date.now() };
   let src = stream, renderer = null;
   try {
@@ -673,7 +675,7 @@ async function startVideo() {
       const ratio = aspectValue(), k = Math.min(1, 1920 / Math.max(vw, vh)), c = cropRect(ratio, 1);
       r.w = even(c.pw * k); r.h = even(c.ph * k);
       renderer = r.renderer = new Renderer(document.createElement('canvas'));
-      renderer.draw(video, r.w, r.h, { crop: cropRect(r.w / r.h), look: look() });
+      renderer.draw(video, r.w, r.h, { crop: cropRect(r.w / r.h), mirror: mirrored(), look: look() });
       // Sem taxa fixa: cada quadro da câmera vira um quadro do vídeo, sem repetir nem pular.
       src = new MediaStream([...renderer.canvas.captureStream().getVideoTracks(), ...stream.getAudioTracks()]);
     }
@@ -708,7 +710,7 @@ function begin(r) {
   // Mostra na tela o próprio quadro gravado, em vez de processar a imagem duas vezes.
   if (r.canvas && processed()) {
     r.renderer.canvas.className = 'live';
-    r.renderer.canvas.style.transform = S.front ? 'scaleX(-1)' : '';
+    r.renderer.canvas.style.transform = S.front && !mirrored() ? 'scaleX(-1)' : '';
     $('preview').after(r.renderer.canvas);
   }
   app.classList.add('recording');
@@ -929,6 +931,12 @@ for (const type of ['keydown', 'keyup']) addEventListener(type, e => {
   pressShutter();
 }, true);
 
+/* ---------- Configurações: espelho ---------- */
+function mirrorUi() {
+  document.querySelectorAll('[data-mirror]').forEach(b => b.setAttribute('aria-pressed', S[b.dataset.mirror] === (b.value === 'on')));
+}
+document.querySelectorAll('[data-mirror]').forEach(b => { b.onclick = () => { S[b.dataset.mirror] = b.value === 'on'; persist(); mirrorUi(); }; });
+
 /* ---------- Configurações: vídeo e áudio ---------- */
 function videoUi() {
   document.querySelectorAll('[data-codec]').forEach(b => b.setAttribute('aria-pressed', b.dataset.codec === S.codec));
@@ -1071,7 +1079,7 @@ function endLearning(e) {
   S.remote = keyId(e); lastRemote = e.timeStamp;
   persist(); remoteUi();
 }
-$('open-settings').onclick = () => { if (rec || busy) return; remoteUi(); audioUi(); videoUi(); listMics().then(micUi, micUi); $('settings').hidden = false; };
+$('open-settings').onclick = () => { if (rec || busy) return; mirrorUi(); remoteUi(); audioUi(); videoUi(); listMics().then(micUi, micUi); $('settings').hidden = false; };
 $('s-close').onclick = () => { if (learning) stopLearning(); stopMicTest(); $('settings').hidden = true; };
 $('r-learn').onclick = () => { if (learning) { stopLearning(); remoteUi(); } else startLearning(); };
 $('r-forget').onclick = () => { S.remote = null; persist(); remoteUi(); };
